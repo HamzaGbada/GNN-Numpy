@@ -93,7 +93,7 @@ The Template Method is the *correct* design pattern for MPNN because:
 | **Aggregate** | Hook method | `aggregate(messages, A)` |
 | **Update** | Hook method | `update(aggregated)` |
 | **Forward pass** | Template method | `forward(X, A)` — fixed in base class |
-| **Backward pass** | Abstract method | `backward(error, lr)` — per-layer gradients |
+| **Backward pass** | Abstract method | `backward(grad_out)` — fills `layer.grads`, returns $\partial L/\partial X$ |
 
 ```mermaid
 flowchart TD
@@ -119,6 +119,46 @@ forward(X, A):
 
 Each GNN layer inherits from `MPNNLayer` and overrides only the methods that differ mathematically.
 
+### Base Class: `GNNModel`
+
+The same pattern is applied one level up. `GNNModel` (also in `core/MPNN_scratch/base.py`) owns the
+**stack of layers** and fixes the layer loop once for every architecture:
+
+```
+forward(X, A):
+    P = preprocess(A)                 # Hook: graph operator, computed once per graph and cached
+    for each layer l:
+        H = dropout(H)                # training mode only
+        H = layer.forward(H, P)
+        H = ReLU(H)                   # every layer except the last -> raw logits
+
+backward(dL/dlogits):                 # exact reverse of forward
+    for each layer l, last to first:
+        grad = grad * relu_mask_l
+        grad = layer.backward(grad)   # fills layer.grads, never touches parameters
+        grad = grad * dropout_mask_l
+```
+
+A concrete model only says which layer to build and how to pre-process the graph:
+
+```python
+class GCN(GNNModel):
+    def build_layer(self, in_feat, out_feat):
+        return GCNLayer(in_feat, out_feat, rng=self.rng)
+
+    def preprocess(self, A):
+        return GraphUtils.gcn_norm(A)   # D~^-1/2 (A + I) D~^-1/2
+```
+
+### Gradients vs. updates
+
+`backward()` only **computes** gradients ($\partial L/\partial\theta$ is stored in `layer.grads`);
+an **optimizer** (`core/optim.py`: `SGD`, `Adam`) applies them. Keeping the two apart means:
+
+- the gradients are exactly the derivatives of the loss, so they are verified against finite differences in `tests/`;
+- a parameter can never be updated before it is used in the chain rule;
+- optimizers and weight decay are swappable without touching any layer.
+
 
 ## GNN → MPNN Specialization
 
@@ -126,20 +166,20 @@ Each implemented GNN is a **specialization** of the MPNN base layer, differing o
 
 ```mermaid
 flowchart TD
-    MPNN["MPNN Layer: forward()"] --> GCN["GCN: override aggregate()"]
-    MPNN --> GAT["GAT: override message() + aggregate()"]
-    MPNN --> GIN["GIN: override update()"]
-    MPNN --> GraphSAGE["GraphSAGE: override aggregate()"]
+    MPNN["MPNN Layer: forward()"] --> GCN["GCN: message = XW, aggregate = Â·M"]
+    MPNN --> GAT["GAT: message = attention scores, aggregate = softmax-weighted sum"]
+    MPNN --> GIN["GIN: aggregate = sum, update = MLP((1+ε)h + m)"]
+    MPNN --> GraphSAGE["GraphSAGE: aggregate = neighbour mean, update = self + neighbours"]
 ```
 
 ### Complete Mapping Table
 
 | Model | Message | Aggregate | Update | Specialization Focus | Reference |
 |-------|---------|-----------|--------|---------------------|-----------|
-| **GCN** | Identity | Normalized Laplacian $L \cdot X$ | Linear + activation | Aggregation-centric | [`docs/gcn.md`](docs/gcn.md) |
-| **GAT** | Attention-weighted $\alpha_{ij} W h_j$ | Weighted sum via softmax | Linear + activation | Message + Aggregation | [`docs/gat.md`](docs/gat.md) |
+| **GCN** | Projection $W h_j$ | Renormalized adjacency $\hat{A} \cdot M$ | Bias | Aggregation-centric | [`docs/gcn.md`](docs/gcn.md) |
+| **GAT** | Attention-weighted $\alpha_{ij} W h_j$ | Weighted sum via softmax | Bias | Message + Aggregation | [`docs/gat.md`](docs/gat.md) |
 | **GIN** | Identity | Sum (injective) $\sum_{j} h_j$ | MLP with $(1+\varepsilon)$ | Update-centric | [`docs/gin.md`](docs/gin.md) |
-| **GraphSAGE** | Identity | Mean $D^{-1} A X$ | Concat + Linear + activation | Aggregation-centric | [`docs/GraphSAGE.md`](docs/GraphSAGE.md) |
+| **GraphSAGE** | Projection $W_{neigh} h_j$ | Mean $D^{-1} A M$ | Self term $h_i W_{self}$ + bias | Aggregation-centric | [`docs/GraphSAGE.md`](docs/GraphSAGE.md) |
 
 
 ## Detailed GNN Equations as MPNN
@@ -150,19 +190,21 @@ flowchart TD
 $$h_i^{(l+1)} = \sigma\left(\sum_{j \in \mathcal{N}(i) \cup \{i\}} \frac{1}{\sqrt{d_i d_j}} W h_j^{(l)}\right)$$
 
 **MPNN decomposition:**
-- **Message**: $m_{ij} = h_j$ (identity — features passed through)
-- **Aggregate**: $m_i = L \cdot X$ where $L$ is the normalized graph Laplacian
-- **Update**: $h_i^{(l+1)} = m_i \cdot W + b$
+- **Message**: $m_{j} = W h_j$ (linear projection, i.e. $M = HW$)
+- **Aggregate**: $m_i = \sum_j \hat{A}_{ij} m_j$ with the renormalized adjacency $\hat{A} = \tilde{D}^{-1/2}(A + I)\tilde{D}^{-1/2}$, $\tilde{D}_{ii} = \sum_j (A+I)_{ij}$
+- **Update**: $h_i^{(l+1)} = m_i + b$ (the model then applies $\sigma$)
 
-➡ GCN uses **fixed, non-learnable aggregation** based on graph structure.
+Projecting before aggregating computes $\hat{A}(HW)$ rather than $(\hat{A}H)W$ — identical by associativity, but far cheaper when the input is wide (1433 → 16 on Cora).
+
+➡ GCN uses **fixed, non-learnable aggregation** based on graph structure. $\hat{A}$ is a *low-pass* filter (spectrum in $(-1, 1]$); it is **not** the graph Laplacian $I - D^{-1/2}AD^{-1/2}$, which is a high-pass filter.
 
 
 ### GAT as MPNN
 
 **Mathematical formulation:**
-$$h_i^{(l+1)} = \sigma\left(\sum_{j \in \mathcal{N}(i)} \alpha_{ij} W h_j^{(l)}\right)$$
+$$h_i^{(l+1)} = \sigma\left(\sum_{j \in \mathcal{N}(i) \cup \{i\}} \alpha_{ij} W h_j^{(l)}\right)$$
 
-where attention coefficients are:
+(self-loops are added in `GAT.preprocess`, so each node also attends to itself), where attention coefficients are:
 $$\alpha_{ij} = \text{softmax}_j\left(\text{LeakyReLU}(a^T [Wh_i \| Wh_j])\right)$$
 
 **MPNN decomposition:**
@@ -192,9 +234,9 @@ $$h_i^{(l+1)} = \text{MLP}\left((1 + \varepsilon) \cdot h_i^{(l)} + \sum_{j \in 
 $$h_i^{(l+1)} = \sigma\left(W \cdot \text{CONCAT}(h_i^{(l)}, \text{AGG}(\{h_j : j \in \mathcal{N}(i)\}))\right)$$
 
 **MPNN decomposition:**
-- **Message**: $m_{ij} = h_j$ (identity)
-- **Aggregate**: $m_i = \frac{1}{|\mathcal{N}(i)|} \sum_j h_j$ (mean aggregation)
-- **Update**: $h_i^{(l+1)} = \sigma(h_i \cdot W_{self} + m_i \cdot W_{neigh} + b)$
+- **Message**: $m_{j} = W_{neigh} h_j$ (projection; the mean is linear so this equals projecting the mean)
+- **Aggregate**: $m_i = \frac{1}{|\mathcal{N}(i)|} \sum_j m_j$ (mean aggregation, $D^{-1}A$)
+- **Update**: $h_i^{(l+1)} = h_i W_{self} + m_i + b$ (the model then applies $\sigma$, except on the output layer)
 
 ➡ GraphSAGE is **inductive** — can generalize to unseen nodes.
 
@@ -309,26 +351,56 @@ source .venv/bin/activate
 ### 4. Train a model
 
 ```sh
-python train.py
+python train.py                                        # 2-layer GCN on Cora
+python train.py --model GraphSAGE --dataset citeseer   # other model / dataset
+python train.py --model GIN --runs 10 --quiet          # mean ± std over 10 seeds
+python train.py --plot results/gcn_cora.png            # save learning curves (headless)
+python train.py --help                                 # all options
 ```
 
-To switch models, edit `train.py` and change `MODEL_NAME`:
+Datasets are downloaded on first use to `data/<name>/raw/`.
+
+### 5. Use the library directly
 
 ```python
 from core import get_model
+from core.data import load_planetoid
+from core.optim import Adam
+from core.trainer import Trainer
+from core.utils import GraphUtils
 
-MODEL_NAME = "GIN"  # Options: "GCN", "GAT", "GIN", "GraphSAGE"
-model = get_model(MODEL_NAME, input_dim, hidden_dim, output_dim)
+data = load_planetoid("cora")
+model = get_model("GCN", data.num_features, 16, data.num_classes, layers=0, dropout=0.5, seed=0)
+optimizer = Adam(model, lr=0.01, weight_decay=5e-4)
+
+# Either the ready-made loop ...
+Trainer(model, optimizer, data).fit(epochs=200)
+
+# ... or every step by hand
+logits = model.forward(data.X, data.A)                                    # forward
+loss, grad = GraphUtils.softmax_cross_entropy(logits, data.y, data.train_mask)
+model.backward(grad)                                                       # dL/dθ in layer.grads
+optimizer.step()                                                           # θ ← θ - update
 ```
+
+### 6. Run the tests
+
+```sh
+python -m pytest
+```
+
+The suite checks every analytic gradient (every layer, every model depth) against finite differences.
 
 
 ## Note on Data Loading
 
-We use **[PyTorch Geometric](https://pytorch-geometric.readthedocs.io/en/latest/)** **only for data loading**, not for modeling.
+`core/data/planetoid.py` reads the original Planetoid files (Cora, CiteSeer, PubMed) and reproduces the
+standard public split of Kipf & Welling (2017): 20 labelled nodes per class for training, 500 for
+validation, 1000 for testing. It produces exactly the same features, edges, labels and masks as
+PyTorch Geometric's `Planetoid`, without needing PyTorch.
 
-Datasets used:
-- **[Zachary's Karate Club](http://vlado.fmf.uni-lj.si/pub/networks/data/ucinet/ucidata.htm#zachary)**
-- **Cora** (citation network)
+The raw files are pickles of NumPy arrays and SciPy sparse matrices, so SciPy is used to read them;
+they are opened with a restricted unpickler that only accepts those classes.
 
 All **GNN models and training logic** are implemented **purely in NumPy**.
 

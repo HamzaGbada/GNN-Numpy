@@ -6,75 +6,55 @@ from core.utils import GraphUtils
 
 class GraphSAGELayer(MPNNLayer):
     """
-    GraphSAGE layer.
-    
-    Implements GraphSAGE as a specialization of MPNN:
-    - message(): Identity (pass through features)
-    - aggregate(): Mean aggregation D^{-1} @ A @ X
-    - update(): Apply X @ W_self + H_neigh @ W_neigh + bias with ReLU
-    """
-    
-    def __init__(self, in_feat, out_feat):
-        super().__init__()
-        # Separate weights (canonical GraphSAGE)
-        self.W_self = np.random.randn(in_feat, out_feat) * 0.01
-        self.W_neigh = np.random.randn(in_feat, out_feat) * 0.01
-        self.bias = np.zeros((1, out_feat))
+    GraphSAGE layer with the mean aggregator (Hamilton et al., 2017):
 
-        # Additional caches for backward
-        self.H_neigh = None
-        self.Z = None
+        H' = H W_self + (D^{-1} A H) W_neigh + b
+
+    Implements GraphSAGE as a specialization of MPNN:
+    - message(): Neighbour messages, M = H W_neigh
+    - aggregate(): Mean over neighbours, D^{-1} A @ M
+    - update(): Combine with the node's own state, H W_self + aggregated + b
+      (the activation is applied by the model)
+
+    Because the mean is linear, (D^{-1} A H) W_neigh = D^{-1} A (H W_neigh):
+    projecting first keeps the aggregation narrow (F_out instead of F_in).
+
+    The layer expects ``A`` to already be D^{-1} A (see ``GraphSAGE.preprocess``).
+    """
+
+    def __init__(self, in_feat, out_feat, rng=None):
+        super().__init__()
+        rng = np.random.default_rng() if rng is None else rng
+        # Separate weights (canonical GraphSAGE)
+        self.W_self = self.add_param("W_self", GraphUtils.glorot(in_feat, out_feat, rng))
+        self.W_neigh = self.add_param("W_neigh", GraphUtils.glorot(in_feat, out_feat, rng))
+        self.bias = self.add_param("bias", np.zeros((1, out_feat)), decay=False)
 
     def message(self, X, A):
-        """Identity message - features passed through unchanged."""
-        return X
-    
+        """Project neighbour features: M = X W_neigh."""
+        return X @ self.W_neigh
+
     def aggregate(self, messages, A):
-        """Mean aggregation: D^{-1} A X."""
-        D = np.sum(A, axis=1, keepdims=True) + 1e-8
-        A_norm = A / D
-        self.H_neigh = np.dot(A_norm, messages)
-        return self.H_neigh
-    
+        """Mean aggregation over neighbours: (D^{-1} A) @ M."""
+        return A @ messages
+
     def update(self, aggregated):
-        """Apply linear transformation with separate self and neighbor weights, then ReLU."""
-        # Linear transformation
-        self.Z = np.dot(self.X, self.W_self) + np.dot(aggregated, self.W_neigh) + self.bias
-        return GraphUtils.ReLU(self.Z)
+        """Self term + neighbour mean + bias."""
+        return self.X @ self.W_self + aggregated + self.bias
 
-    def backward(self, grad_out: np.ndarray, lr: float):
+    def backward(self, grad_out: np.ndarray):
         """
-        Backward pass for GraphSAGE layer.
-        
-        Args:
-            grad_out: dL/dH^{(l+1)}
-            lr: Learning rate
-            
-        Returns:
-            Gradient with respect to input features
+        With G = dL/dH' and P = D^{-1} A:
+
+            dL/dW_self  = X^T G
+            dL/dW_neigh = X^T (P^T G)
+            dL/db       = sum_i G_i
+            dL/dX       = G W_self^T + (P^T G) W_neigh^T
         """
-        # ReLU gradient
-        grad_Z = grad_out * (self.Z > 0)
-
-        # Gradients w.r.t parameters
-        grad_W_self = np.dot(self.X.T, grad_Z)
-        grad_W_neigh = np.dot(self.H_neigh.T, grad_Z)
-        grad_bias = np.sum(grad_Z, axis=0, keepdims=True)
-
-        # Gradient w.r.t input features
-        grad_X_self = np.dot(grad_Z, self.W_self.T)
-        grad_X_neigh = np.dot(grad_Z, self.W_neigh.T)
-
-        # Backprop through mean aggregation
-        D = np.sum(self.A, axis=1, keepdims=True) + 1e-8
-        A_norm = self.A / D
-        grad_X_from_neigh = np.dot(A_norm.T, grad_X_neigh)
-
-        grad_X = grad_X_self + grad_X_from_neigh
-
-        # Parameter update
-        self.W_self -= lr * grad_W_self
-        self.W_neigh -= lr * grad_W_neigh
-        self.bias -= lr * grad_bias
-
-        return grad_X
+        grad_messages = self.A.T @ grad_out
+        self.grads = {
+            "W_self": self.X.T @ grad_out,
+            "W_neigh": self.X.T @ grad_messages,
+            "bias": np.sum(grad_out, axis=0, keepdims=True),
+        }
+        return grad_out @ self.W_self.T + grad_messages @ self.W_neigh.T

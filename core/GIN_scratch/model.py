@@ -1,32 +1,25 @@
 import numpy as np
 
 from core.GIN_scratch.layers import GINLayer
-from core.utils import GraphUtils
+from core.MPNN_scratch.base import GNNModel
 
 
-class GIN:
-    def __init__(self, in_feat, hid_feat, out_feat, layers=1):
-        self.init_layer = GINLayer(in_feat, hid_feat)
-        self.hidden_layer = GINLayer(hid_feat, hid_feat)
-        self.out_layer = GINLayer(hid_feat, out_feat)
+class GIN(GNNModel):
+    """
+    Graph Isomorphism Network for node classification.
 
-        self.layers = layers
+    Args:
+        in_feat, hid_feat, out_feat: Input, hidden and output (class) sizes.
+        layers: Number of hidden-to-hidden layers (0 = 2-layer GIN).
+        dropout: Dropout probability applied to every layer input.
+        seed: Seed for weight initialisation and dropout.
+    """
 
-    def forward(self, X: np.ndarray, A: np.ndarray):
-        H = GraphUtils.ReLU(self.init_layer.forward(X, A))
+    def build_layer(self, in_feat, out_feat):
+        return GINLayer(in_feat, out_feat, rng=self.rng)
 
-        for _ in range(self.layers):
-            H = GraphUtils.ReLU(self.hidden_layer.forward(H, A))
-
-        logits = self.out_layer.forward(H, A)
-        return GraphUtils.softmax(logits)
-
-    def backward(self, y, y_hat, lr=0.01):
-        # softmax + cross entropy gradient
-        error = (y_hat - y) / y.shape[0]
-
-        grad_out = self.out_layer.backward(error, lr)
-        grad_hid = self.hidden_layer.backward(grad_out, lr)
-        grad_init = self.init_layer.backward(grad_hid, lr)
-
-        return grad_init, grad_hid, grad_out
+    def preprocess(self, A):
+        """Raw adjacency with any self-loops removed (self term is (1 + eps) H)."""
+        A = np.array(A, dtype=float, copy=True)
+        np.fill_diagonal(A, 0.0)
+        return A

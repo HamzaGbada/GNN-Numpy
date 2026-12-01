@@ -12,8 +12,9 @@ This is concise implementation of Graph Isomorphism Network (GIN) for educationa
 
   * Represents the graph structure where
     $A_{ij} = 1$ if there is an edge between nodes $i$ and $j$, and $0$ otherwise.
-  * Self-loops are added:
-    $$\tilde{A} = A + I$$
+  * **No self-loops are added** (any existing ones are removed in `GIN.preprocess`):
+    the central node is already counted by the $(1 + \varepsilon)\, h_i$ term, so
+    adding $I$ to $A$ would count it twice.
 
 * **Input Feature Matrix $X$**:
 
@@ -63,7 +64,7 @@ This is concise implementation of Graph Isomorphism Network (GIN) for educationa
   $$H^{(l+1)} =
   \text{MLP}^{(l)}
   \left(
-  (1 + \varepsilon^{(l)}) H^{(l)} + \tilde{A} H^{(l)}
+  (1 + \varepsilon^{(l)}) H^{(l)} + A H^{(l)}
   \right)$$
 
 
@@ -136,7 +137,7 @@ We now backpropagate through **one GIN layer**.
 
 $$
 \begin{aligned}
-M^{(l)} &= \tilde{A} H^{(l)} \\ 
+M^{(l)} &= A H^{(l)} \\ 
 S^{(l)} &= (1 + \varepsilon^{(l)}) H^{(l)} + M^{(l)} \\
 H^{(l+1)} &= \text{MLP}^{(l)}(S^{(l)})
 \end{aligned}
@@ -219,7 +220,7 @@ Recall:
 
 $$
 S^{(l)} =
-(1 + \varepsilon^{(l)}) H^{(l)} + \tilde{A} H^{(l)}
+(1 + \varepsilon^{(l)}) H^{(l)} + A H^{(l)}
 $$
 
 Derivative:
@@ -252,12 +253,12 @@ $$
 From:
 
 $$ S^{(l)} =
-(1 + \varepsilon^{(l)}) H^{(l)} + \tilde{A} H^{(l)}$$
+(1 + \varepsilon^{(l)}) H^{(l)} + A H^{(l)}$$
 
 Derivative:
 
 $$
-\frac{\partial S^{(l)}}{\partial H^{(l)}} = (1 + \varepsilon^{(l)}) I + \tilde{A}
+\frac{\partial S^{(l)}}{\partial H^{(l)}} = (1 + \varepsilon^{(l)}) I + A
 $$
 
 So:
@@ -267,13 +268,13 @@ $$
 \frac{\partial L}{\partial H^{(l)}}
 =
 \left(
-(1 + \varepsilon^{(l)}) I + \tilde{A}^T
+(1 + \varepsilon^{(l)}) I + A^T
 \right)
 \frac{\partial L}{\partial S^{(l)}}
 }
 $$
 
-(For undirected graphs, $\tilde{A}^T = \tilde{A}$)
+(For undirected graphs, $A^T = A$)
 
 
 * **5.6 Parameter update rule (all parameters)**
@@ -900,7 +901,7 @@ This is why the original paper includes BatchNorm while still claiming
 To avoid NaNs when training GIN from scratch:
 
 * Use **BatchNorm after each MLP**
-* Use **Xavier / He initialization**
+* Use **Xavier / He initialization** (this implementation uses Glorot uniform)
 * Use **small learning rates** (`≤ 0.01`)
 * Optionally clamp ε if learnable
 * Always use **numerically stable softmax**

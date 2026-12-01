@@ -12,8 +12,9 @@ This is concise implementation of Graph Attention Network (GAT) for educational 
 
   * Represents the graph structure where
     $A_{ij} = 1$ if there is an edge between nodes $i$ and $j$, and $0$ otherwise.
-  * Self-loops are added:
+  * Self-loops are added (in `GAT.preprocess`), so every node also attends to itself:
     $$\tilde{A} = A + I$$
+  * Only the *pattern* of $\tilde{A}$ is used (which pairs may attend); edge weights are ignored.
 
 * **Input Feature Matrix $X$**:
 
@@ -30,9 +31,9 @@ This is concise implementation of Graph Attention Network (GAT) for educational 
 * **Attention Weight Vector $a^{(l)}$**:
 
   * Learnable vector used to compute attention coefficients.
-  * Initialized randomly (Xavier initialization recommended):
+  * Glorot-initialized as a $(2F_{out} \times 1)$ matrix:
     $$a^{(l)} \in \mathbb{R}^{2F_{out}}, \quad
-    a^{(l)} \sim \mathcal{U}\left(-\sqrt{\frac{6}{2F_{out}}}, \sqrt{\frac{6}{2F_{out}}}\right)$$
+    a^{(l)} \sim \mathcal{U}\left(-\sqrt{\frac{6}{2F_{out}+1}}, \sqrt{\frac{6}{2F_{out}+1}}\right)$$
 
 * **Bias Vector $b^{(l)}$** (optional):
 

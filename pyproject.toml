@@ -16,6 +16,7 @@ dependencies = [
     "torch",
     "torch_geometric",
     "matplotlib",
+    "scipy"
 ]
 
 

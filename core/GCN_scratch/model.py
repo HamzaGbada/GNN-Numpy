@@ -1,26 +1,22 @@
-import numpy as np
-
 from core.GCN_scratch.layers import GCNLayer
+from core.MPNN_scratch.base import GNNModel
 from core.utils import GraphUtils
 
 
-class GCN:
-    def __init__(self, in_feat, hid_feat, out_feat, layers=1):
-        self.init_layer = GCNLayer(in_feat, hid_feat)
-        self.hidden_layer = GCNLayer(hid_feat, hid_feat)
-        self.out_layer = GCNLayer(hid_feat, out_feat)
-        self.layers = layers
+class GCN(GNNModel):
+    """
+    Graph Convolutional Network.
 
-    def forward(self, X: np.ndarray, A: np.ndarray):
-        H = GraphUtils.ReLU(self.init_layer.forward(X, A))
-        for i in range(self.layers):
-            H = GraphUtils.ReLU(self.hidden_layer.forward(H, A))
-        return GraphUtils.softmax(self.out_layer.forward(H, A))
+    Args:
+        in_feat, hid_feat, out_feat: Input, hidden and output (class) sizes.
+        layers: Number of hidden-to-hidden layers (0 = classic 2-layer GCN).
+        dropout: Dropout probability applied to every layer input.
+        seed: Seed for weight initialisation and dropout.
+    """
 
-    def backward(self, y, y_hat, lr=0.01):
-        error = (y_hat - y) / y.shape[0]
-        gradient_out = self.out_layer.backward(error, lr)
-        gradient_hid = self.hidden_layer.backward(gradient_out, lr)
-        gradient_init = self.init_layer.backward(gradient_hid, lr)
+    def build_layer(self, in_feat, out_feat):
+        return GCNLayer(in_feat, out_feat, rng=self.rng)
 
-        return gradient_init, gradient_hid, gradient_out
+    def preprocess(self, A):
+        """A_hat = D_tilde^{-1/2} (A + I) D_tilde^{-1/2}, computed once per graph."""
+        return GraphUtils.gcn_norm(A)

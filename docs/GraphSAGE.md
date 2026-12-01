@@ -97,8 +97,16 @@ This is concise implementation of Graph Sample and Aggregation (GraphSAGE) for e
 
 * $||$ denotes concatenation.
 
+* **What the code computes.** Splitting $W^{(l)}$ into a self block and a neighbour block turns the
+  concatenation into a sum, and writing the mean as $P = D^{-1}A$ (`GraphSAGE.preprocess`) gives:
+  $$H^{(l+1)} = \sigma\left(H^{(l)} W_{self}^{(l)} + P \left(H^{(l)} W_{neigh}^{(l)}\right) + b^{(l)}\right)$$
+  The mean is linear, so $(PH)W_{neigh} = P(HW_{neigh})$: projecting first keeps the aggregation narrow.
+  Isolated nodes have an all-zero row in $P$ (neighbour mean $= 0$).
 
-#### 3.4 (Optional) Normalization
+* $\sigma$ is ReLU for hidden layers only; the output layer returns raw logits (softmax is part of the loss).
+
+
+#### 3.4 (Optional) Normalization — not implemented here
 
 * Node embeddings are often normalized:
   $$h_i^{(l+1)} \leftarrow
@@ -117,12 +125,12 @@ This is concise implementation of Graph Sample and Aggregation (GraphSAGE) for e
 
 ### Step 5: Backpropagation
 
-* **Gradient Computation**:
-
-  * Gradients are computed with respect to:
-
-    * Weight matrices $W^{(l)}$
-    * Bias vectors $b^{(l)}$
+* **Gradient Computation**: for $Z = H W_{self} + P H W_{neigh} + b$ and $G = \partial L / \partial Z$:
+  $$\frac{\partial L}{\partial W_{self}} = H^T G, \quad
+  \frac{\partial L}{\partial W_{neigh}} = H^T P^T G, \quad
+  \frac{\partial L}{\partial b} = \mathbf{1}^T G, \quad
+  \frac{\partial L}{\partial H} = G W_{self}^T + P^T G W_{neigh}^T$$
+  Between layers, multiply by the ReLU mask $\mathbb{1}[Z^{(l-1)} > 0]$.
 
 * **Parameter Update**:
   $$\theta_{new} = \theta_{old} - \alpha \frac{\partial L}{\partial \theta}$$

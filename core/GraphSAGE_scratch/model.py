@@ -1,34 +1,22 @@
-import numpy as np
-from core.utils import GraphUtils
 from core.GraphSAGE_scratch.layers import GraphSAGELayer
+from core.MPNN_scratch.base import GNNModel
+from core.utils import GraphUtils
 
 
-class GraphSAGE:
-    def __init__(self, in_feat, hid_feat, out_feat, layers=1):
-        self.init_layer = GraphSAGELayer(in_feat, hid_feat)
-        self.hidden_layer = GraphSAGELayer(hid_feat, hid_feat)
-        self.out_layer = GraphSAGELayer(hid_feat, out_feat)
-        self.layers = layers
+class GraphSAGE(GNNModel):
+    """
+    GraphSAGE with mean aggregation (full-batch, no neighbour sampling).
 
-    def forward(self, X: np.ndarray, A: np.ndarray):
-        H = self.init_layer.forward(X, A)
+    Args:
+        in_feat, hid_feat, out_feat: Input, hidden and output (class) sizes.
+        layers: Number of hidden-to-hidden layers (0 = 2-layer GraphSAGE).
+        dropout: Dropout probability applied to every layer input.
+        seed: Seed for weight initialisation and dropout.
+    """
 
-        for _ in range(self.layers):
-            H = self.hidden_layer.forward(H, A)
+    def build_layer(self, in_feat, out_feat):
+        return GraphSAGELayer(in_feat, out_feat, rng=self.rng)
 
-        logits = self.out_layer.forward(H, A)
-        return GraphUtils.softmax(logits)
-
-    def backward(self, y: np.ndarray, y_hat: np.ndarray, lr=0.01):
-        """
-        y: true labels (N, C)
-        y_hat: predicted probabilities (N, C)
-        """
-        # Softmax + cross-entropy gradient
-        grad = (y_hat - y) / y.shape[0]
-
-        grad_out = self.out_layer.backward(grad, lr)
-        grad_hid = self.hidden_layer.backward(grad_out, lr)
-        grad_init = self.init_layer.backward(grad_hid, lr)
-
-        return grad_init, grad_hid, grad_out
+    def preprocess(self, A):
+        """Row-normalised adjacency D^{-1} A (neighbour mean), computed once per graph."""
+        return GraphUtils.mean_norm(A)
