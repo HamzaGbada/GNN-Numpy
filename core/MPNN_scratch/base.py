@@ -131,7 +131,7 @@ class MPNNLayer(ABC):
         """
 
     @abstractmethod
-    def backward(self, grad_out):
+    def backward(self, grad_out, input_grad=True):
         """
         Compute gradients of the loss for this layer. Does NOT update parameters.
 
@@ -141,6 +141,8 @@ class MPNNLayer(ABC):
 
         Args:
             grad_out: Gradient of the loss with respect to this layer's output
+            input_grad: If False, skip computing dL/dX and return None. The
+                model uses this for its first layer, whose input is the data.
 
         Returns:
             Gradient with respect to the input features X, shape (N, F_in)
@@ -227,9 +229,10 @@ class GNNModel(ABC):
         for i, layer in enumerate(self.layers):
             drop_mask = None
             if self.training and self.dropout > 0:
+                # inverted dropout: keep each entry with prob. 1 - p, rescale by 1 / (1 - p)
                 keep = 1.0 - self.dropout
-                drop_mask = (self.rng.random(H.shape) < keep) / keep  # inverted dropout
-                H = H * drop_mask
+                drop_mask = self.rng.random(H.shape, dtype=np.float32) < keep
+                H = H * drop_mask * (1.0 / keep)
 
             H = layer.forward(H, P)
 
@@ -240,24 +243,32 @@ class GNNModel(ABC):
             self._caches.append((drop_mask, relu_mask))
         return H
 
-    def backward(self, grad_logits):
+    def backward(self, grad_logits, input_grad=False):
         """
         Back-propagate dL/dlogits through every layer (chain rule in reverse).
 
         Fills ``layer.grads`` for every layer; parameters are NOT modified.
 
+        Args:
+            grad_logits: dL/dlogits, shape (N, out_feat).
+            input_grad: Also compute dL/dX for the input features (not needed
+                for training; skipping it saves an (N, F_in) product).
+
         Returns:
-            dL/dX, the gradient with respect to the input features.
+            dL/dX if ``input_grad`` else None.
         """
         grad = grad_logits
-        for layer, (drop_mask, relu_mask) in zip(
-            reversed(self.layers), reversed(self._caches)
-        ):
+        keep = 1.0 - self.dropout
+        for i in reversed(range(len(self.layers))):
+            drop_mask, relu_mask = self._caches[i]
             if relu_mask is not None:
                 grad = grad * relu_mask
-            grad = layer.backward(grad)
+            need_grad = i > 0 or input_grad
+            grad = self.layers[i].backward(grad, input_grad=need_grad)
+            if not need_grad:
+                return None
             if drop_mask is not None:
-                grad = grad * drop_mask
+                grad = grad * drop_mask * (1.0 / keep)
         return grad
 
     # ------------------------------------------------------------------

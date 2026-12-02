@@ -13,18 +13,24 @@ class GATLayer(MPNNLayer):
         alpha_ij = softmax_j(e_ij)                        over the neighbours of i
         H'_i = sum_j alpha_ij z_j + b
 
-    Implements GAT as a specialization of MPNN:
-    - message(): Compute attention scores via learned attention mechanism
-    - aggregate(): Apply masked softmax and attention-weighted aggregation
-    - update(): Apply bias addition (the activation is applied by the model)
+    Implements GAT as a specialization of MPNN, with one message per *edge*:
+    - message(): Project nodes (Z = H W) and score every edge, e_k = LeakyReLU(s_l[i_k] + s_r[j_k])
+    - aggregate(): Softmax of the scores over each node's incoming edges, then
+      the attention-weighted sum of neighbour features
+    - update(): Bias addition (the activation is applied by the model)
 
-    The layer expects ``A`` to be the adjacency mask *with self-loops* (see
-    ``GAT.preprocess``), so every node also attends to itself.
+    Splitting a = [a_l || a_r] makes a . [z_i || z_j] = (Z a_l)_i + (Z a_r)_j, so
+    two matrix-vector products score all edges at once: no Python loop and
+    O(E F) work instead of O(N^2 F).
+
+    The layer expects ``A`` to be an ``EdgeIndex`` of the graph *with self-loops*
+    (see ``GAT.preprocess``), so every node also attends to itself.
     """
 
     def __init__(self, in_feat, out_feat, alpha=0.2, rng=None):
         super().__init__()
         rng = np.random.default_rng() if rng is None else rng
+        self.F_out = out_feat
         self.W = self.add_param("W", GraphUtils.glorot(in_feat, out_feat, rng))
 
         # Attention vector a = [a_l || a_r]
@@ -34,106 +40,72 @@ class GATLayer(MPNNLayer):
         self.alpha = alpha  # LeakyReLU slope
 
         # Cache for backward
-        self.H = None
-        self.e = None
-        self.attention = None
+        self.Z = None          # projected features (N, F_out)
+        self.scores = None     # pre-activation edge scores s_l[i] + s_r[j], (E,)
+        self.attention = None  # alpha per edge, (E,)
+
+    @property
+    def a_l(self):
+        return self.a[: self.F_out, 0]
+
+    @property
+    def a_r(self):
+        return self.a[self.F_out :, 0]
 
     def message(self, X, A):
-        """
-        Compute linear projection and attention logits.
-
-        Returns the projected features H and computes attention scores e.
-        """
-        # Linear projection
-        H = X @ self.W
-        self.H = H
-        N, F_out = H.shape
-
-        # Attention logits (only defined on edges; masked out elsewhere)
-        e = np.zeros((N, N))
-
-        for i in range(N):
-            for j in range(N):
-                if A[i, j] != 0:
-                    concat = np.concatenate([H[i], H[j]])
-                    score = (concat @ self.a)[0]
-                    e[i, j] = GraphUtils.leaky_relu(score, self.alpha)
-
-        self.e = e
-
-        # Return both H and e as a tuple for aggregate step
-        return (H, e)
+        """Project nodes and compute one attention logit per edge (i <- j)."""
+        Z = X @ self.W
+        s_l = Z @ self.a_l          # (N,) contribution of the receiving node i
+        s_r = Z @ self.a_r          # (N,) contribution of the sending node j
+        self.Z = Z
+        self.scores = s_l[A.dst] + s_r[A.src]
+        e = GraphUtils.leaky_relu(self.scores, self.alpha)
+        return Z, e
 
     def aggregate(self, messages, A):
-        """
-        Apply masked softmax and compute attention-weighted aggregation.
-        """
-        H, e = messages
-
-        # Masked softmax
-        attention = GraphUtils.masked_softmax(e, A)
-        self.attention = attention
-
-        # Attention-weighted aggregation
-        return attention @ H
+        """Softmax over each node's incoming edges, then alpha-weighted sum of z_j."""
+        Z, e = messages
+        self.attention = A.segment_softmax(e)
+        return A.segment_sum(self.attention[:, None] * Z[A.src])
 
     def update(self, aggregated):
         """Apply bias addition."""
         return aggregated + self.bias
 
-    def backward(self, dOut: np.ndarray):
+    def backward(self, dOut: np.ndarray, input_grad=True):
         """
-        Backward pass for GAT layer.
+        Reverse of the forward pass, edge-wise (k is an edge j -> i):
 
-        Args:
-            dOut: Gradient of loss with respect to output (N, F_out)
-
-        Returns:
-            Gradient with respect to input features
+            out_i = sum_k alpha_k z_j + b
+            d alpha_k = dOut_i . z_j                    dZ_j += alpha_k dOut_i
+            d e_k     = alpha_k (d alpha_k - sum_{k' -> i} alpha_k' d alpha_k')   (softmax)
+            d s_k     = d e_k * LeakyReLU'(s_l[i] + s_r[j])
+            d s_l[i]  = sum_{k -> i} d s_k,             d s_r[j] = sum_{k from j} d s_k
+            d a_l = Z^T d s_l,  d a_r = Z^T d s_r,      dZ += d s_l a_l^T + d s_r a_r^T
+            dW = X^T dZ,        dX = dZ W^T
         """
-        X, H, A, alpha = self.X, self.H, self.A, self.attention
-        N, F_out = H.shape
-
-        dH = np.zeros_like(H)
-        da = np.zeros_like(self.a)
-        dbias = np.sum(dOut, axis=0, keepdims=True)
+        A, Z, alpha = self.A, self.Z, self.attention
+        N = Z.shape[0]
 
         # ---- 1. Aggregation backward ----
-        dAlpha = dOut @ H.T  # (N, N)
-        dH += alpha.T @ dOut
+        dOut_dst = dOut[A.dst]                                   # (E, F)
+        d_alpha = np.sum(dOut_dst * Z[A.src], axis=1)            # (E,)
+        dZ = np.zeros_like(Z)
+        np.add.at(dZ, A.src, alpha[:, None] * dOut_dst)
 
-        # ---- 2. Softmax backward ----
-        # dE_ij = alpha_ij * (dAlpha_ij - sum_k alpha_ik dAlpha_ik)
-        dE = np.zeros_like(alpha)
+        # ---- 2. Softmax backward (per destination node) ----
+        weighted = A.segment_sum(alpha * d_alpha)                # (N,)
+        d_e = alpha * (d_alpha - weighted[A.dst])
 
-        for i in range(N):
-            for j in range(N):
-                if A[i, j] != 0:
-                    for k in range(N):
-                        if A[i, k] != 0:
-                            if j == k:
-                                dE[i, j] += (
-                                    alpha[i, j] * (1 - alpha[i, j]) * dAlpha[i, j]
-                                )
-                            else:
-                                dE[i, j] -= alpha[i, j] * alpha[i, k] * dAlpha[i, k]
-
-        # ---- 3. Attention backward (a and H) ----
-        for i in range(N):
-            for j in range(N):
-                if A[i, j] != 0:
-                    concat = np.concatenate([H[i], H[j]]).reshape(-1, 1)  # (2F, 1)
-
-                    z = (concat.T @ self.a)[0, 0]  # scalar
-                    grad = GraphUtils.leaky_relu_backward(z, self.alpha) * dE[i, j]
-
-                    # Gradient w.r.t attention vector a
-                    da += grad * concat  # (2F,1)
-
-                    # Gradient w.r.t node embeddings
-                    dH[i] += (grad * self.a[:F_out]).flatten()
-                    dH[j] += (grad * self.a[F_out:]).flatten()
+        # ---- 3. LeakyReLU + attention scores backward ----
+        d_s = d_e * GraphUtils.leaky_relu_backward(self.scores, self.alpha)
+        d_s_l = np.bincount(A.dst, weights=d_s, minlength=N)
+        d_s_r = np.bincount(A.src, weights=d_s, minlength=N)
+        da = np.concatenate([Z.T @ d_s_l, Z.T @ d_s_r])[:, None]
+        dZ += np.outer(d_s_l, self.a_l) + np.outer(d_s_r, self.a_r)
 
         # ---- 4. Linear backward ----
-        self.grads = {"W": X.T @ dH, "a": da, "bias": dbias}
-        return dH @ self.W.T
+        self.grads = {"W": self.X.T @ dZ, "a": da, "bias": np.sum(dOut, axis=0, keepdims=True)}
+        if not input_grad:
+            return None
+        return dZ @ self.W.T

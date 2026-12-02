@@ -6,3 +6,8 @@ jupyter-notebook/
 /GNN_Numpy.egg-info/
 /uv.lock
 /results/
+__pycache__/
+*.egg-info/
+/build/
+/dist/
+.pytest_cache/

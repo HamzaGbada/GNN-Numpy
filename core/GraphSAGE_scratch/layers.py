@@ -42,7 +42,7 @@ class GraphSAGELayer(MPNNLayer):
         """Self term + neighbour mean + bias."""
         return self.X @ self.W_self + aggregated + self.bias
 
-    def backward(self, grad_out: np.ndarray):
+    def backward(self, grad_out: np.ndarray, input_grad=True):
         """
         With G = dL/dH' and P = D^{-1} A:
 
@@ -57,4 +57,6 @@ class GraphSAGELayer(MPNNLayer):
             "W_neigh": self.X.T @ grad_messages,
             "bias": np.sum(grad_out, axis=0, keepdims=True),
         }
+        if not input_grad:
+            return None
         return grad_out @ self.W_self.T + grad_messages @ self.W_neigh.T

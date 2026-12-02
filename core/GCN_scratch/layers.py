@@ -40,7 +40,7 @@ class GCNLayer(MPNNLayer):
         """Add the bias."""
         return aggregated + self.bias
 
-    def backward(self, grad_out: np.ndarray):
+    def backward(self, grad_out: np.ndarray, input_grad=True):
         """
         With Z = A_hat X W + b and G = dL/dZ:
 
@@ -54,4 +54,6 @@ class GCNLayer(MPNNLayer):
             "weight": self.X.T @ grad_messages,
             "bias": np.sum(grad_out, axis=0, keepdims=True),
         }
+        if not input_grad:
+            return None
         return grad_messages @ self.weight.T

@@ -56,8 +56,9 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
 
     write_planetoid(tmp_path)
     monkeypatch.setattr(train, "load_planetoid",
-                        lambda name, root, normalize_features: __import__("core.data", fromlist=["x"])
-                        .load_planetoid(name, root=tmp_path, normalize_features=normalize_features, download=False))
+                        lambda name, root, normalize_features, sparse: __import__("core.data", fromlist=["x"])
+                        .load_planetoid(name, root=tmp_path, normalize_features=normalize_features,
+                                        sparse=sparse, download=False))
     plot = tmp_path / "curves.png"
     accs = train.main(["--model", "GraphSAGE", "--epochs", "5", "--runs", "2", "--hidden", "4",
                        "--plot", str(plot), "--quiet"])

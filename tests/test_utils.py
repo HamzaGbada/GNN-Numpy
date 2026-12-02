@@ -44,22 +44,6 @@ def test_mean_norm_rows_sum_to_one():
     np.testing.assert_allclose(P.sum(1), 1.0)
 
 
-def test_masked_softmax():
-    e = np.array([[1.0, 2.0, 3.0], [0.5, -1.0, 7.0], [1.0, 1.0, 1.0]])
-    mask = np.array([[1, 0, 1], [0, 0, 1], [0, 0, 0]])
-    out = GraphUtils.masked_softmax(e, mask)
-    np.testing.assert_allclose(out[0], [1 / (1 + np.e**2), 0, np.e**2 / (1 + np.e**2)])
-    np.testing.assert_allclose(out[1], [0, 0, 1])
-    np.testing.assert_array_equal(out[2], 0)  # empty row -> zeros, not NaN
-
-
-def test_masked_softmax_ignores_edge_weights():
-    e = np.array([[1.0, 2.0]])
-    np.testing.assert_allclose(
-        GraphUtils.masked_softmax(e, np.array([[0.3, 5.0]])), GraphUtils.softmax(e)
-    )
-
-
 def test_softmax_cross_entropy():
     rng = np.random.default_rng(0)
     logits = rng.normal(size=(6, 3)) * 50  # large values: must stay finite

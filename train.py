@@ -6,6 +6,7 @@ Examples:
     python train.py --model GraphSAGE --dataset citeseer
     python train.py --model GIN --runs 10             # mean +- std over 10 seeds
     python train.py --plot results/gcn_cora.png       # save learning curves
+    python train.py --dense                           # dense N x N adjacency (same results)
 """
 
 import argparse
@@ -40,6 +41,9 @@ def parse_args(argv=None):
     p.add_argument("--seed", type=int, default=0, help="seed of the first run")
     p.add_argument("--runs", type=int, default=1, help="repeat with seeds seed, seed+1, ...")
     p.add_argument("--no-feature-norm", action="store_true", help="keep raw (unnormalised) features")
+    p.add_argument("--dense", action="store_true",
+                   help="use a dense N x N adjacency instead of scipy.sparse (same results, slower, "
+                        "O(N^2) memory: avoid on PubMed)")
     p.add_argument("--plot", metavar="PATH", help="save learning curves of the last run to PATH")
     p.add_argument("--quiet", action="store_true", help="only print the final results")
     return p.parse_args(argv)
@@ -73,7 +77,9 @@ def save_plot(history, path, title):
 
 def main(argv=None):
     args = parse_args(argv)
-    data = load_planetoid(args.dataset, root=args.root, normalize_features=not args.no_feature_norm)
+    data = load_planetoid(
+        args.dataset, root=args.root, normalize_features=not args.no_feature_norm, sparse=not args.dense
+    )
     print(data)
 
     test_accs = []

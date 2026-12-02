@@ -94,12 +94,25 @@ This is concise implementation of Graph Attention Network (GAT) for educational 
 
 ### Step 5: Backpropagation
 
-* **Gradient Computation**:
+* **Gradient Computation** (one layer, $Z = HW$, edge $k$ goes from $j$ to $i$, $G = \partial L/\partial H'$):
 
-  * Gradients are computed w.r.t:
+  1. Aggregation $h'_i = \sum_{k \to i} \alpha_k z_j + b$:
+     $$\frac{\partial L}{\partial \alpha_k} = G_i \cdot z_j, \qquad \frac{\partial L}{\partial z_j} \mathrel{+}= \alpha_k G_i, \qquad \frac{\partial L}{\partial b} = \mathbf{1}^T G$$
+  2. Softmax over the incoming edges of $i$:
+     $$\frac{\partial L}{\partial e_k} = \alpha_k\left(\frac{\partial L}{\partial \alpha_k} - \sum_{k' \to i} \alpha_{k'} \frac{\partial L}{\partial \alpha_{k'}}\right)$$
+  3. LeakyReLU, with $s_k = (Z a_l)_i + (Z a_r)_j$:
+     $$\frac{\partial L}{\partial s_k} = \frac{\partial L}{\partial e_k}\cdot \text{LeakyReLU}'(s_k)$$
+  4. Scores back to $a$ and $Z$ ($\delta^l_i = \sum_{k \to i} \partial L/\partial s_k$, $\delta^r_j = \sum_{k \text{ from } j} \partial L/\partial s_k$):
+     $$\frac{\partial L}{\partial a_l} = Z^T \delta^l, \quad \frac{\partial L}{\partial a_r} = Z^T \delta^r, \quad \frac{\partial L}{\partial Z} \mathrel{+}= \delta^l a_l^T + \delta^r a_r^T$$
+  5. Projection: $\partial L/\partial W = H^T\, \partial L/\partial Z$, $\;\partial L/\partial H = (\partial L/\partial Z)\, W^T$.
 
-    * Weight matrices $W^{(l)}$
-    * Attention vectors $a^{(l)}$
+* **Implementation note — edge lists instead of $N \times N$ matrices.**
+  The formulas above only involve edges, so the code (`core/GAT_scratch/layers.py`) stores the graph as
+  an edge list sorted by destination (`core/graph.py`). Every per-node sum over incoming edges is a
+  single `np.add.reduceat`, the softmax max-shift is `np.maximum.reduceat`, and there are no Python loops.
+  Cost is $O(E\,F)$ time and memory instead of $O(N^2 F)$, which is what makes PubMed (19,717 nodes)
+  tractable. `tests/test_sparse.py` checks that it equals the dense textbook formulation
+  $\alpha = \text{softmax}_{\text{masked}}\big(\text{LeakyReLU}(s_l \mathbf{1}^T + \mathbf{1} s_r^T)\big)$.
 
 * **Parameter Update**:
   $$\theta_{new} = \theta_{old} - \alpha \frac{\partial L}{\partial \theta}$$

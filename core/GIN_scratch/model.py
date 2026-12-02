@@ -1,7 +1,6 @@
-import numpy as np
-
 from core.GIN_scratch.layers import GINLayer
 from core.MPNN_scratch.base import GNNModel
+from core.utils import GraphUtils
 
 
 class GIN(GNNModel):
@@ -20,6 +19,4 @@ class GIN(GNNModel):
 
     def preprocess(self, A):
         """Raw adjacency with any self-loops removed (self term is (1 + eps) H)."""
-        A = np.array(A, dtype=float, copy=True)
-        np.fill_diagonal(A, 0.0)
-        return A
+        return GraphUtils.remove_self_loops(A)

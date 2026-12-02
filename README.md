@@ -214,6 +214,11 @@ $$\alpha_{ij} = \text{softmax}_j\left(\text{LeakyReLU}(a^T [Wh_i \| Wh_j])\right
 
 ➡ GAT **learns edge importance dynamically** through attention.
 
+Splitting $a = [a_l \| a_r]$ gives $a^T[Wh_i \| Wh_j] = (Wh_i)\cdot a_l + (Wh_j)\cdot a_r$, so two matrix–vector
+products score **every edge at once**. The implementation works on an edge list (`core/graph.py`):
+one score per edge, a softmax over each node's incoming edges, and a weighted sum — $O(E\,F)$ work with no
+Python loops and no $N \times N$ matrix.
+
 
 ### GIN as MPNN
 
@@ -291,12 +296,17 @@ This tight alignment between math and code makes the implementations ideal for:
 │   ├── GAT_scratch/         # GAT layer + model
 │   ├── GIN_scratch/         # GIN layer + model
 │   ├── GraphSAGE_scratch/   # GraphSAGE layer + model
-│   ├── MPNN_scratch/        # Abstract MPNNLayer base class
-│   ├── __init__.py          # Model registry
-│   └── utils.py             # Activation functions, loss, etc.
-├── data/                    # Graph datasets
+│   ├── MPNN_scratch/        # MPNNLayer and GNNModel base classes (Template Method)
+│   ├── data/                # Planetoid loader (Cora, CiteSeer, PubMed) without PyTorch
+│   ├── __init__.py          # Model registry: get_model(name, ...)
+│   ├── graph.py             # EdgeIndex: edge lists + segment softmax/sum (used by GAT)
+│   ├── optim.py             # SGD and Adam optimizers
+│   ├── trainer.py           # Training loop with validation-based checkpointing
+│   └── utils.py             # Graph operators, activations, loss, BatchNorm
+├── tests/                   # Finite-difference gradient checks + unit tests
+├── data/                    # Downloaded datasets (git-ignored)
 ├── docs/                    # Mathematical documentation
-├── train.py                 # Training loop
+├── train.py                 # Command-line training script
 ├── pyproject.toml
 └── README.md
 ```
@@ -323,24 +333,60 @@ This tight alignment between math and code makes the implementations ideal for:
 | **GCN** | $W h_j$ | Normalized sum | Linear + σ | ❌ | ❌ | ❌ | ❌ | Medium |
 | **GAT** | $\alpha_{ij} W h_j$ | Weighted sum | Linear + σ | ✅ | ✅ | ❌ | ❌ | High |
 | **GIN** | $h_j$ | **Sum** | **MLP** | ❌ | ❌ | ✅ | ❌ | **Very High** |
-| **GraphSAGE** | $h_j$ | Mean / Max | Linear + σ | ❌ | ❌ | ❌ | ✅ | Medium |
+| **GraphSAGE** | $h_j$ | Mean | Linear + σ | ❌ | ❌ | ❌ | ✅* | Medium |
 | **MPNN** | Arbitrary | Any | Any | ✅ | Optional | Optional | Optional | Maximal |
 
+\* The mean aggregator only uses learned weights shared by all nodes, so a trained model applies to unseen nodes/graphs. This implementation trains full-batch; GraphSAGE's neighbour *sampling* is not implemented.
+
+
+## Results
+
+Standard public Planetoid split (Kipf & Welling, 2017), 2-layer models, hidden size 16, Adam (lr 0.01,
+weight decay 5e-4), dropout 0.5, 200 epochs, test accuracy at the best validation epoch,
+mean ± std over 10 seeds:
+
+```sh
+python train.py --model GCN --dataset cora --runs 10 --quiet
+```
+
+| Model | Cora | CiteSeer | PubMed | Published (Cora / CiteSeer / PubMed) |
+|-------|------|----------|--------|--------------------------------------|
+| **GCN** | 82.1 ± 0.5 | 70.9 ± 0.8 | 79.2 ± 0.3 | 81.5 / 70.3 / 79.0 (Kipf & Welling) |
+| **GAT** (1 head) | 80.1 ± 2.0 | | | 83.0 with 8 heads (Veličković et al.) |
+| **GraphSAGE** (mean) | 81.1 ± 0.7 | | | |
+| **GIN** | 60.2 ± 3.0 | | | |
+
+GIN is built for graph-level tasks: unnormalised **sum** aggregation over high-degree citation nodes, with
+these GCN-style hyper-parameters, is a poor fit for semi-supervised node classification.
+
+**Speed** — one training step (forward + backward, 3-layer model) on Cora, CPU:
+
+| Model | Before (loops, dense Laplacian) | Dense | Sparse (default in `train.py`) |
+|-------|--------------------------------|-------|-------------------------------|
+| GCN | 2,387 ms | 17 ms | 4.8 ms |
+| GAT | 16,171 ms | 19 ms | 19 ms |
+| GraphSAGE | 294 ms | 20 ms | 7.5 ms |
+| GIN | 248 ms | 123 ms | 34 ms |
+
+Every operator accepts a dense `ndarray` or a `scipy.sparse` matrix: layers only use `P @ H` and
+`P.T @ G`, so the same code runs both (`python train.py --dense` for the dense version).
 
 ## Usage
 
 ### 1. Clone the repository
 
 ```sh
-git clone https://github.com/HamzaGbada/GCN-Numpy.git
-cd GCN-Numpy
+git clone https://github.com/HamzaGbada/GNN-Numpy.git
+cd GNN-Numpy
 ```
 
 ### 2. Install dependencies
 
 ```sh
-uv sync
+uv sync --extra test        # or: pip install -e ".[test]"
 ```
+
+Runtime dependencies are only NumPy, SciPy (sparse matrices, dataset files) and Matplotlib (plots).
 
 ### 3. Activate the virtual environment
 
@@ -414,7 +460,7 @@ All **GNN models and training logic** are implemented **purely in NumPy**.
 - **Hamilton et al. (2017)** — Inductive Representation Learning on Large Graphs (GraphSAGE)
 - **Weisfeiler & Lehman (1968)** — The reduction of a graph to canonical form
 - **Veličković, P. (2022)** - Message passing all the way up
-- 
+
 ## License
 
 MIT License

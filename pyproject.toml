@@ -4,8 +4,8 @@ version = "0.2.0"
 description = "This is concise implementation of some Graph Neural Networks (GNN) varients for educational purpose using only Numpy."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.13"
-keywords = ["GCN", "Numpy", "Graph Neural Network"]
+requires-python = ">=3.10"
+keywords = ["GCN", "GAT", "GIN", "GraphSAGE", "Numpy", "Graph Neural Network"]
 
 authors = [
     {name = "Hamza Gbada", email = "hamza.gbada@gmail.com"},
@@ -13,31 +13,20 @@ authors = [
 
 dependencies = [
     "numpy>=1.26.4",
-    "torch",
-    "torch_geometric",
-    "matplotlib",
-    "scipy"
+    "scipy",        # sparse adjacency matrices + reading the Planetoid dataset files
+    "matplotlib",   # train.py --plot
 ]
 
-
+[project.optional-dependencies]
+test = ["pytest"]
 
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]  # >=77 for the SPDX `license = "MIT"` string
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core"]
+include = ["core", "core.*"]
 
-# ---------------------
-# uv configuration
-# ---------------------
-[tool.uv.sources]
-torch = { index = "pytorch" }
-
-[[tool.uv.index]]
-name = "pytorch"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true # to ensure that torch is installed from the pytorch index, but all other packages are installed from PyPI, add the following to your pyproject.toml
-
-
+[tool.pytest.ini_options]
+testpaths = ["tests"]

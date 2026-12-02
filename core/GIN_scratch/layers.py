@@ -62,7 +62,7 @@ class GINLayer(MPNNLayer):
         self.A1 = GraphUtils.ReLU(self.bn.forward(Z1, training=self.training))
         return self.A1 @ self.W2 + self.b2
 
-    def backward(self, grad_out: np.ndarray):
+    def backward(self, grad_out: np.ndarray, input_grad=True):
         """
         Reverse of update() then aggregate(). Every gradient is computed from
         the *current* parameters; nothing is modified here, so the order of
@@ -90,4 +90,6 @@ class GINLayer(MPNNLayer):
             self.grads["eps"] = np.array([np.sum(grad_S * self.X)])
 
         # ---- gradient w.r.t input H (self term + sum aggregation) ----
+        if not input_grad:
+            return None
         return (1 + self.eps) * grad_S + self.A.T @ grad_S

@@ -63,7 +63,7 @@ def test_model_gradients(name, hidden_layers, graph):
         return GraphUtils.softmax_cross_entropy(model.forward(X, A), y, mask)[0]
 
     _, grad_logits = GraphUtils.softmax_cross_entropy(model.forward(X, A), y, mask)
-    dX = model.backward(grad_logits)
+    dX = model.backward(grad_logits, input_grad=True)
 
     assert len(model.layers) == hidden_layers + 2
     for i, (layer, pname) in enumerate(model.parameters()):
