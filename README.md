@@ -385,13 +385,34 @@ python train.py --model GCN --dataset cora --runs 10 --quiet
 
 | Model | Cora | CiteSeer | PubMed | Published (Cora / CiteSeer / PubMed) |
 |-------|------|----------|--------|--------------------------------------|
+| **MLP** (no graph) | 57.5 ± 1.0 | | | |
 | **GCN** | 82.1 ± 0.5 | 70.9 ± 0.8 | 79.2 ± 0.3 | 81.5 / 70.3 / 79.0 (Kipf & Welling) |
-| **GAT** (1 head) | 80.1 ± 2.0 | | | 83.0 with 8 heads (Veličković et al.) |
+| **GAT** (1 head) | 80.1 ± 2.0 | | | |
+| **GAT** (8 heads¹) | 82.8 ± 0.6 | | | 83.0 (Veličković et al.) |
 | **GraphSAGE** (mean) | 81.1 ± 0.7 | | | |
 | **GIN** | 60.2 ± 3.0 | | | |
+| **APPNP**² | 83.5 ± 0.4 | 71.4 ± 0.5 | 80.3 ± 0.2 | — (evaluated on other splits / Cora-ML) |
 
-GIN is built for graph-level tasks: unnormalised **sum** aggregation over high-degree citation nodes, with
-these GCN-style hyper-parameters, is a poor fit for semi-supervised node classification.
+¹ `--heads 8 --hidden 8 --dropout 0.6 --attn-dropout 0.6 --lr 0.005 --epochs 500 --patience 100`
+² `--hidden 64`, K = 10, α = 0.1. Klicpera et al. evaluate on random splits (and Cora-ML), so their numbers are not directly comparable.
+
+The MLP row is what the node features alone give: the graph adds about 25 points.
+GIN is built for graph-level tasks (see [`docs/wl.md`](docs/wl.md) and `examples/graph_classification.py`, where
+it is the only model that succeeds): unnormalised **sum** aggregation over high-degree citation nodes, with these
+GCN-style hyper-parameters, is a poor fit for semi-supervised node classification.
+
+**Depth** — a 16-layer GCN (`--layers 14`), Cora, 10 seeds:
+
+| 16-layer GCN | Test accuracy |
+|--------------|---------------|
+| plain | 21.9 ± 4.1 |
+| + PairNorm (`--norm pairnorm`) | 31.0 ± 4.7 |
+| + DropEdge (`--drop-edge 0.3`) | 25.0 ± 5.8 |
+| APPNP: 10 propagation steps, 2-layer MLP | 83.5 ± 0.4 |
+
+Stacking layers collapses accuracy (oversmoothing, plus a much harder optimisation); PairNorm and DropEdge
+only partly recover it, while decoupling propagation from depth (APPNP) avoids the problem
+(see [`docs/deep_gnn.md`](docs/deep_gnn.md)).
 
 **Speed** — one training step (forward + backward, 3-layer model) on Cora, CPU:
 
@@ -435,7 +456,7 @@ python train.py                                        # 2-layer GCN on Cora
 python train.py --model GraphSAGE --dataset citeseer   # other model / dataset
 python train.py --model GIN --runs 10 --quiet          # mean ± std over 10 seeds
 python train.py --plot results/gcn_cora.png            # save learning curves (headless)
-python train.py --model APPNP --hidden 64 --weight-decay 5e-3
+python train.py --model APPNP --hidden 64
 python train.py --model GAT --heads 8 --hidden 8 --dropout 0.6 --attn-dropout 0.6 --lr 0.005
 python train.py --model GCN --layers 14 --norm pairnorm  # deep GCN + PairNorm (or --drop-edge 0.3)
 python train.py --help                                 # all options

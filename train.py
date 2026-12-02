@@ -8,7 +8,7 @@ Examples:
     python train.py --plot results/gcn_cora.png       # save learning curves
     python train.py --dense                           # dense N x N adjacency (same results)
     python train.py --model GAT --heads 8 --hidden 8 --dropout 0.6 --attn-dropout 0.6 --lr 0.005
-    python train.py --model APPNP --hidden 64 --K 10 --alpha 0.1 --weight-decay 5e-3
+    python train.py --model APPNP --hidden 64 --K 10 --alpha 0.1
     python train.py --model GCN --layers 14 --norm pairnorm --drop-edge 0.3   # deep GCN
 """
 

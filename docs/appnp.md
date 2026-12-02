@@ -76,8 +76,12 @@ def uses_activation(self, i):  # no ReLU on the MLP output nor after propagation
 
 ## Usage
 
+Note on weight decay: the paper uses $\lambda = 5\cdot10^{-3}$ on the **first** layer only. The optimizer here
+applies weight decay to every weight matrix, and at that strength shrinking the output layer as well collapses
+the logits (≈57% on Cora, MLP level); keep the default $5\cdot10^{-4}$.
+
 ```sh
-python train.py --model APPNP --hidden 64 --K 10 --alpha 0.1 --weight-decay 5e-3
+python train.py --model APPNP --hidden 64 --K 10 --alpha 0.1
 python train.py --model MLP        # no graph: the baseline
 ```
 

@@ -75,7 +75,7 @@ $$\frac{\partial L}{\partial X} = \frac{\partial L}{\partial C} - \frac{1}{N}\su
 python train.py --model GCN --layers 14                       # 16-layer GCN
 python train.py --model GCN --layers 14 --norm pairnorm       # + PairNorm
 python train.py --model GCN --layers 14 --drop-edge 0.3       # + DropEdge
-python train.py --model APPNP --hidden 64 --weight-decay 5e-3 # deep propagation, shallow network
+python train.py --model APPNP --hidden 64                     # deep propagation, shallow network
 ```
 
 ## References
