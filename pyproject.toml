@@ -5,7 +5,7 @@ description = "This is concise implementation of some Graph Neural Networks (GNN
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-keywords = ["GCN", "GAT", "GIN", "GraphSAGE", "Numpy", "Graph Neural Network"]
+keywords = ["GCN", "GAT", "GIN", "GraphSAGE", "APPNP", "Numpy", "Graph Neural Network"]
 
 authors = [
     {name = "Hamza Gbada", email = "hamza.gbada@gmail.com"},

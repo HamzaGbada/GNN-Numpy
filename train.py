@@ -7,6 +7,9 @@ Examples:
     python train.py --model GIN --runs 10             # mean +- std over 10 seeds
     python train.py --plot results/gcn_cora.png       # save learning curves
     python train.py --dense                           # dense N x N adjacency (same results)
+    python train.py --model GAT --heads 8 --hidden 8 --dropout 0.6 --attn-dropout 0.6 --lr 0.005
+    python train.py --model APPNP --hidden 64 --K 10 --alpha 0.1 --weight-decay 5e-3
+    python train.py --model GCN --layers 14 --norm pairnorm --drop-edge 0.3   # deep GCN
 """
 
 import argparse
@@ -38,6 +41,14 @@ def parse_args(argv=None):
     p.add_argument("--layers", type=int, default=0,
                    help="number of hidden-to-hidden layers (0 = 2-layer model)")
     p.add_argument("--dropout", type=float, default=0.5)
+    p.add_argument("--drop-edge", type=float, default=0.0, help="DropEdge probability (training only)")
+    p.add_argument("--norm", choices=["pairnorm"], default=None, help="normalisation after hidden layers")
+    g = p.add_argument_group("model-specific options")
+    g.add_argument("--heads", type=int, default=1, help="GAT: attention heads per hidden layer")
+    g.add_argument("--out-heads", type=int, default=1, help="GAT: attention heads in the output layer")
+    g.add_argument("--attn-dropout", type=float, default=0.0, help="GAT: dropout on attention coefficients")
+    g.add_argument("--K", type=int, default=10, help="APPNP: propagation steps")
+    g.add_argument("--alpha", type=float, default=0.1, help="APPNP: teleport probability")
     p.add_argument("--seed", type=int, default=0, help="seed of the first run")
     p.add_argument("--runs", type=int, default=1, help="repeat with seeds seed, seed+1, ...")
     p.add_argument("--no-feature-norm", action="store_true", help="keep raw (unnormalised) features")
@@ -47,6 +58,15 @@ def parse_args(argv=None):
     p.add_argument("--plot", metavar="PATH", help="save learning curves of the last run to PATH")
     p.add_argument("--quiet", action="store_true", help="only print the final results")
     return p.parse_args(argv)
+
+
+def model_kwargs(args):
+    """Options that only some models accept."""
+    if args.model == "GAT":
+        return {"heads": args.heads, "out_heads": args.out_heads, "attn_dropout": args.attn_dropout}
+    if args.model == "APPNP":
+        return {"K": args.K, "alpha": args.alpha}
+    return {}
 
 
 def save_plot(history, path, title):
@@ -88,6 +108,7 @@ def main(argv=None):
         model = get_model(
             args.model, data.num_features, args.hidden, data.num_classes,
             layers=args.layers, dropout=args.dropout, seed=seed,
+            drop_edge=args.drop_edge, norm=args.norm, **model_kwargs(args),
         )
         optimizer = OPTIMIZERS[args.optimizer](model, lr=args.lr, weight_decay=args.weight_decay)
         trainer = Trainer(model, optimizer, data, verbose=not args.quiet and args.runs == 1)

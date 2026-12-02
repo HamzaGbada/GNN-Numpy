@@ -25,7 +25,7 @@ def test_output_shape_and_independent_layers(name, hidden_layers, graph):
     model = get_model(name, X.shape[1], 6, y.shape[1], layers=hidden_layers, seed=0)
     logits = model.forward(X, A)
     assert logits.shape == y.shape
-    assert len(model.layers) == hidden_layers + 2
+    assert len(model.layers) >= hidden_layers + 2
     assert len({id(layer) for layer in model.layers}) == len(model.layers)
 
 
@@ -152,4 +152,4 @@ def test_invalid_arguments():
     with pytest.raises(ValueError):
         get_model("GCN", 4, 4, 2, dropout=1.0)
     with pytest.raises(KeyError):
-        get_model("MLP", 4, 4, 2)
+        get_model("Transformer", 4, 4, 2)

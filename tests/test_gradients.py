@@ -9,21 +9,35 @@ import numpy as np
 import pytest
 
 from core import MODEL_REGISTRY
+from core.APPNP_scratch.layers import APPNPPropagation
 from core.GAT_scratch.layers import GATLayer
 from core.GCN_scratch.layers import GCNLayer
 from core.GIN_scratch.layers import GINLayer
 from core.GraphSAGE_scratch.layers import GraphSAGELayer
+from core.MLP_scratch.layers import LinearLayer
 from core.utils import BatchNorm1D, GraphUtils
 from tests.gradcheck import grads_match, numerical_grad, rel_error
 
 MODELS = sorted(MODEL_REGISTRY)
 
+# factories (in_feat, out_feat, rng) -> layer
 LAYERS = {
     "GCN": GCNLayer,
     "GAT": GATLayer,
     "GIN": GINLayer,
     "GraphSAGE": GraphSAGELayer,
+    "MLP": LinearLayer,
+    "APPNP": lambda i, o, rng: APPNPPropagation(K=4, alpha=0.2),  # no params, maps i -> i
 }
+
+
+def randomize_biases(model, seed=0):
+    """Move zero-initialised biases off 0, so no ReLU input sits exactly on its kink."""
+    rng = np.random.default_rng(seed)
+    for layer in model.layers:
+        for name, p in layer.params.items():
+            if name in ("bias", "b1", "b2", "beta"):
+                p += rng.normal(scale=0.1, size=p.shape)
 
 
 @pytest.mark.parametrize("name", MODELS)
@@ -35,7 +49,7 @@ def test_layer_gradients(name, graph):
     model = MODEL_REGISTRY[name](X.shape[1], 5, 2, layers=0, seed=0)
     P = model.preprocess(A)
     layer = LAYERS[name](X.shape[1], 5, rng=rng)
-    R = rng.normal(size=(X.shape[0], 5))
+    R = rng.normal(size=layer.forward(X, P).shape)
 
     def loss():
         return float(np.sum(layer.forward(X, P) * R))
@@ -58,6 +72,7 @@ def test_model_gradients(name, hidden_layers, graph):
     mask = np.zeros(X.shape[0], dtype=bool)
     mask[::2] = True
     model = MODEL_REGISTRY[name](X.shape[1], 5, y.shape[1], layers=hidden_layers, seed=1)
+    randomize_biases(model)
 
     def loss():
         return GraphUtils.softmax_cross_entropy(model.forward(X, A), y, mask)[0]
@@ -65,7 +80,6 @@ def test_model_gradients(name, hidden_layers, graph):
     _, grad_logits = GraphUtils.softmax_cross_entropy(model.forward(X, A), y, mask)
     dX = model.backward(grad_logits, input_grad=True)
 
-    assert len(model.layers) == hidden_layers + 2
     for i, (layer, pname) in enumerate(model.parameters()):
         num = numerical_grad(loss, layer.params[pname])
         err = rel_error(layer.grads[pname], num)
@@ -78,6 +92,7 @@ def test_gradients_with_dropout(name, graph):
     """With a fixed dropout mask, backward must still be the exact gradient."""
     X, A, y = graph
     model = MODEL_REGISTRY[name](X.shape[1], 5, y.shape[1], layers=1, dropout=0.5, seed=3)
+    randomize_biases(model)
     state = model.rng.bit_generator.state
 
     def loss():

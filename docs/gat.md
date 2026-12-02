@@ -81,6 +81,22 @@ This is concise implementation of Graph Attention Network (GAT) for educational 
 
 * $\sigma$ denotes a non-linear activation function (e.g., ELU or ReLU).
 
+#### 3.5 Multi-Head Attention
+
+* $K$ independent heads, each with its own $W^{(l,k)}$ and $a^{(l,k)}$, stabilise learning:
+  * **hidden layers** concatenate them:
+    $$h_i^{(l+1)} = \Big\Vert_{k=1}^{K} \sigma\left(\sum_{j} \alpha_{ij}^{(l,k)} W^{(l,k)} h_j^{(l)}\right)$$
+  * the **output layer** averages them:
+    $$h_i^{(L)} = \frac{1}{K}\sum_{k=1}^{K} \sum_{j} \alpha_{ij}^{(L,k)} W^{(L,k)} h_j^{(L-1)}$$
+* In the code all heads are computed at once: $W = [W^{1} | \dots | W^{K}]$ has shape $(F_{in}, K F_{out})$,
+  $XW$ is reshaped to $(N, K, F_{out})$, and every per-edge array gets a head axis $(E, K)$.
+  Backward of the concatenation is a reshape; of the mean, each head receives $G / K$.
+* **Attention dropout** (training only): each coefficient is kept with probability $1-p$ and rescaled,
+  $\tilde{\alpha}_{ij} = \alpha_{ij} M_{ij} / (1-p)$, so every node sees a random subset of its neighbours.
+  Backward: $\partial L/\partial \alpha = (\partial L/\partial \tilde{\alpha}) \odot M / (1-p)$.
+* Veličković et al. use, on Cora, 8 heads of 8 units, 1 output head, dropout 0.6 on inputs and attention:
+  `python train.py --model GAT --heads 8 --hidden 8 --dropout 0.6 --attn-dropout 0.6 --lr 0.005`
+
 
 ### Step 4: Loss Calculation
 

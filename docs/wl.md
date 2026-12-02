@@ -584,3 +584,27 @@ Expose global patterns
 * Regular graphs expose fundamental symmetry limits
 
 
+## Try it: `examples/graph_classification.py`
+
+Both claims above can be checked numerically. Node features are the constant 1, so the models can only use
+structure; graphs are batched as one block-diagonal graph and pooled with a sum or mean **readout**
+(`core/graph_classification.py`).
+
+```sh
+python examples/graph_classification.py
+```
+
+```text
+test accuracy, mean over 3 seeds (chance = 0.50)
+
+model (aggregation / readout)          regular    wl-limit
+GIN (sum / sum)                           1.00        0.52
+GraphSAGE (mean / mean)                   0.46        0.49
+GCN (sym. norm / mean)                    0.46        0.49
+```
+
+* **regular** — 2-regular (cycles) vs 4-regular graphs of the same sizes. 1-WL separates them in one round
+  (the degrees differ). Only **sum** aggregation sees the degree: with mean aggregation (and GCN's
+  normalisation, whose rows sum to 1 on a regular graph) every node gets the same vector whatever its degree.
+* **wl-limit** — one cycle $C_{2m}$ vs two disjoint cycles $C_m \cup C_m$. Same size, both 2-regular:
+  1-WL colours them identically, so **no** message-passing GNN — GIN included — can do better than chance.

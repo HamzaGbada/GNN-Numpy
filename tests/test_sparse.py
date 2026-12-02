@@ -16,6 +16,7 @@ from core.graph import EdgeIndex
 from core.utils import GraphUtils
 from tests.conftest import random_graph
 from tests.gradcheck import grads_match, numerical_grad
+from tests.test_gradients import randomize_biases
 
 MODELS = sorted(MODEL_REGISTRY)
 
@@ -126,4 +127,56 @@ def test_gat_isolated_node_attends_to_itself():
     assert np.all(np.isfinite(out))
     layer = model.layers[0]
     att = layer.attention[model.operator(A).dst == 5]
-    np.testing.assert_allclose(att, [1.0])
+    np.testing.assert_allclose(att.ravel(), [1.0])
+
+
+# ----------------------------------------------------------------------
+# Multi-head GAT
+# ----------------------------------------------------------------------
+def test_scatter_src_and_multicolumn_segments():
+    A = np.array([[0, 1, 1], [0, 0, 0], [1, 0, 0]], dtype=float)  # edges 1->0, 2->0, 0->2
+    ei = EdgeIndex.from_adjacency(A)
+    v = np.array([[1.0, 10.0], [3.0, 30.0], [5.0, 50.0]])
+    np.testing.assert_array_equal(ei.scatter_src(v), [[5, 50], [1, 10], [3, 30]])
+    np.testing.assert_array_equal(ei.segment_max(v), [[3, 30], [-np.inf, -np.inf], [5, 50]])
+    np.testing.assert_allclose(ei.segment_softmax(v)[:, 0], [1 / (1 + np.e**2), np.e**2 / (1 + np.e**2), 1.0])
+
+
+@pytest.mark.parametrize("concat", [True, False])
+def test_multihead_gat_matches_per_head_dense(concat):
+    rng = np.random.default_rng(1)
+    A = random_graph(10, seed=5)
+    X = rng.normal(size=(10, 4))
+    layer = GATLayer(4, 3, heads=3, concat=concat, rng=rng)
+    out = layer.forward(X, get_model("GAT", 4, 3, 2, layers=0).preprocess(A))
+
+    heads = []
+    for h in range(3):
+        single = GATLayer(4, 3, heads=1, rng=rng)
+        single.W[:] = layer.W[:, 3 * h : 3 * h + 3]
+        single.a[:] = layer.a[:, h : h + 1]
+        heads.append(dense_gat(single, X, GraphUtils.add_self_loops(A)))
+    expected = np.concatenate(heads, axis=1) if concat else np.mean(heads, axis=0)
+    np.testing.assert_allclose(out, expected + layer.bias)
+
+
+@pytest.mark.parametrize("attn_dropout", [0.0, 0.4])
+def test_multihead_gat_gradients(attn_dropout, graph):
+    X, A, y = graph
+    X = X.copy()
+    model = get_model("GAT", X.shape[1], 3, y.shape[1], layers=1, heads=3, out_heads=2,
+                      attn_dropout=attn_dropout, seed=0)
+    assert model.layers[1].W.shape == (9, 9)
+    randomize_biases(model)
+    state = model.rng.bit_generator.state
+
+    def loss():
+        model.rng.bit_generator.state = state  # replay attention-dropout masks
+        return GraphUtils.softmax_cross_entropy(model.forward(X, A), y)[0]
+
+    model.rng.bit_generator.state = state
+    _, g = GraphUtils.softmax_cross_entropy(model.forward(X, A), y)
+    dX = model.backward(g, input_grad=True)
+    for layer, pname in model.parameters():
+        assert grads_match(layer.grads[pname], numerical_grad(loss, layer.params[pname])), pname
+    assert grads_match(dX, numerical_grad(loss, X))

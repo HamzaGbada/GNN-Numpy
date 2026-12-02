@@ -109,6 +109,28 @@ class GraphUtils:
         d_inv = np.divide(1.0, deg, out=np.zeros_like(deg), where=deg > 0)
         return GraphUtils.scale_rows_cols(A, d_inv, np.ones_like(d_inv))
 
+    @staticmethod
+    def drop_edges(A, p, rng):
+        """
+        DropEdge: remove every undirected edge independently with probability p.
+
+        ``A`` must be symmetric; an edge (i, j) and its reverse (j, i) are
+        dropped together, so the result stays symmetric. Self-loops are kept.
+        """
+        if is_sparse(A):
+            import scipy.sparse as sp
+
+            upper = sp.triu(A, k=1, format="coo")
+            keep = rng.random(upper.nnz) >= p
+            upper = sp.coo_matrix(
+                (upper.data[keep], (upper.row[keep], upper.col[keep])), shape=A.shape
+            )
+            return (upper + upper.T + sp.diags(A.diagonal())).tocsr()
+        keep = np.triu(rng.random(A.shape) >= p, k=1)
+        keep = keep | keep.T
+        np.fill_diagonal(keep, True)
+        return A * keep
+
     # ------------------------------------------------------------------
     # Initialisation
     # ------------------------------------------------------------------
@@ -222,3 +244,37 @@ class BatchNorm1D:
             - np.sum(dX_hat, axis=0, keepdims=True)
             - self.X_hat * np.sum(dX_hat * self.X_hat, axis=0, keepdims=True)
         )
+
+
+class PairNorm:
+    """
+    PairNorm (Zhao & Akoglu, 2020), a parameter-free normalisation against
+    oversmoothing. It keeps the total pairwise distance between node
+    embeddings constant:
+
+        C = X - mean_i(X_i)                       (centre)
+        Y = s * C / sqrt(mean_i ||C_i||^2)        (rescale)
+    """
+
+    def __init__(self, scale=1.0, eps=1e-6):
+        self.scale = scale
+        self.eps = eps
+        self.C = None
+        self.r = None
+
+    def forward(self, X):
+        self.C = X - X.mean(axis=0, keepdims=True)
+        self.r = np.sqrt(np.mean(np.sum(self.C**2, axis=1)) + self.eps)
+        return self.scale * self.C / self.r
+
+    def backward(self, grad_out):
+        """
+        With r^2 = (1/N) sum_i ||C_i||^2 (so dr/dC = C / (N r)) and G = dL/dY:
+
+            dL/dC = (s / r) * (G - C * sum(G * C) / (N r^2))
+            dL/dX = dL/dC - mean_i(dL/dC_i)           (centring)
+        """
+        N = grad_out.shape[0]
+        C, r = self.C, self.r
+        grad_C = (self.scale / r) * (grad_out - C * np.sum(grad_out * C) / (N * r**2))
+        return grad_C - grad_C.mean(axis=0, keepdims=True)

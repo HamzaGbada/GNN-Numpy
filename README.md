@@ -1,6 +1,6 @@
 # GNN from Scratch with NumPy
 
-**GCN · GAT · GIN · GraphSAGE · MPNN**
+**GCN · GAT · GIN · GraphSAGE · APPNP · MPNN**
 
 This project provides **clean, educational, NumPy-only implementations** of major **Graph Neural Network (GNN)** architectures, implemented **from scratch** to expose their mathematical foundations.
 
@@ -26,9 +26,14 @@ This repository is designed for **learning, teaching, and self-study**. Each GNN
 | **GAT** | Graph Attention Network |
 | **GIN** | Graph Isomorphism Network |
 | **GraphSAGE** | Sample & Aggregate |
+| **APPNP** | Predict then Propagate (MLP + personalized PageRank) |
+| **MLP** | Baseline that ignores the graph |
 | **MPNN** | Message Passing Neural Network (general framework) |
 
-All models are trained and evaluated on **node classification tasks**.
+All models are trained and evaluated on **node classification tasks** (Cora, CiteSeer, PubMed), and any of
+them can be turned into a **graph classifier** with a sum/mean readout (see
+[`examples/graph_classification.py`](examples/graph_classification.py)). Every model also accepts
+**DropEdge** and **PairNorm** for deeper networks.
 
 
 ## From MPNN Theory to Software Architecture
@@ -127,17 +132,23 @@ The same pattern is applied one level up. `GNNModel` (also in `core/MPNN_scratch
 ```
 forward(X, A):
     P = preprocess(A)                 # Hook: graph operator, computed once per graph and cached
+                                      #       (rebuilt from a thinned graph each pass with DropEdge)
     for each layer l:
-        H = dropout(H)                # training mode only
+        H = dropout(H)                # training mode only, if uses_dropout(l)
         H = layer.forward(H, P)
-        H = ReLU(H)                   # every layer except the last -> raw logits
+        if uses_activation(l):        # Hook: default = every layer except the last -> raw logits
+            H = ReLU(PairNorm(H))     # PairNorm optional
 
 backward(dL/dlogits):                 # exact reverse of forward
     for each layer l, last to first:
-        grad = grad * relu_mask_l
+        grad = PairNorm'(grad * relu_mask_l)
         grad = layer.backward(grad)   # fills layer.grads, never touches parameters
         grad = grad * dropout_mask_l
 ```
+
+Models that are not a plain stack override the hooks: APPNP puts a parameter-free propagation layer after
+an MLP and switches ReLU/dropout off around it; multi-head GAT overrides `build_layers` because concatenated
+heads change the layer widths.
 
 A concrete model only says which layer to build and how to pre-process the graph:
 
@@ -180,6 +191,8 @@ flowchart TD
 | **GAT** | Attention-weighted $\alpha_{ij} W h_j$ | Weighted sum via softmax | Bias | Message + Aggregation | [`docs/gat.md`](docs/gat.md) |
 | **GIN** | Identity | Sum (injective) $\sum_{j} h_j$ | MLP with $(1+\varepsilon)$ | Update-centric | [`docs/gin.md`](docs/gin.md) |
 | **GraphSAGE** | Projection $W_{neigh} h_j$ | Mean $D^{-1} A M$ | Self term $h_i W_{self}$ + bias | Aggregation-centric | [`docs/GraphSAGE.md`](docs/GraphSAGE.md) |
+| **APPNP** | MLP prediction $h_j$ | $K$ steps of $(1-\alpha)\hat{A}Z + \alpha H$ | Identity | Propagation-centric (no weights) | [`docs/appnp.md`](docs/appnp.md) |
+| **MLP** | Projection $W h_i$ | None (empty neighbourhood) | Bias | Baseline | [`docs/appnp.md`](docs/appnp.md) |
 
 
 ## Detailed GNN Equations as MPNN
@@ -246,6 +259,21 @@ $$h_i^{(l+1)} = \sigma\left(W \cdot \text{CONCAT}(h_i^{(l)}, \text{AGG}(\{h_j : 
 ➡ GraphSAGE is **inductive** — can generalize to unseen nodes.
 
 
+### APPNP as MPNN
+
+**Mathematical formulation:**
+$$H = \text{MLP}(X), \qquad Z^{(0)} = H, \qquad Z^{(k+1)} = (1-\alpha)\,\hat{A} Z^{(k)} + \alpha H$$
+
+**MPNN decomposition:** an MLP (linear layers = MPNN layers with an empty neighbourhood), then one
+parameter-free propagation layer:
+- **Message**: the MLP prediction $h_j$
+- **Aggregate**: $K$ personalized-PageRank steps; the teleport $\alpha H$ anchors each node to its own prediction
+- **Update**: identity
+
+➡ APPNP **decouples depth of propagation from depth of the network**, so it can look $K = 10$ hops away
+without oversmoothing.
+
+
 ## Multi-Node Message Passing
 
 The power of GNNs comes from simultaneous message passing across all nodes:
@@ -296,14 +324,18 @@ This tight alignment between math and code makes the implementations ideal for:
 │   ├── GAT_scratch/         # GAT layer + model
 │   ├── GIN_scratch/         # GIN layer + model
 │   ├── GraphSAGE_scratch/   # GraphSAGE layer + model
+│   ├── APPNP_scratch/       # Personalized-PageRank propagation + APPNP model
+│   ├── MLP_scratch/         # Linear layer + MLP baseline
 │   ├── MPNN_scratch/        # MPNNLayer and GNNModel base classes (Template Method)
-│   ├── data/                # Planetoid loader (Cora, CiteSeer, PubMed) without PyTorch
+│   ├── data/                # Planetoid loader (Cora, CiteSeer, PubMed) + synthetic graph tasks
 │   ├── __init__.py          # Model registry: get_model(name, ...)
 │   ├── graph.py             # EdgeIndex: edge lists + segment softmax/sum (used by GAT)
+│   ├── graph_classification.py  # GraphBatch (block-diagonal batching) + sum/mean readout
 │   ├── optim.py             # SGD and Adam optimizers
 │   ├── trainer.py           # Training loop with validation-based checkpointing
-│   └── utils.py             # Graph operators, activations, loss, BatchNorm
-├── tests/                   # Finite-difference gradient checks + unit tests
+│   └── utils.py             # Graph operators, activations, loss, BatchNorm, PairNorm, DropEdge
+├── examples/                # Graph classification: sum vs mean aggregation, the 1-WL limit
+├── tests/                   # Gradient checks (finite differences + PyTorch autograd) and unit tests
 ├── data/                    # Downloaded datasets (git-ignored)
 ├── docs/                    # Mathematical documentation
 ├── train.py                 # Command-line training script
@@ -321,7 +353,9 @@ This tight alignment between math and code makes the implementations ideal for:
 | [`docs/gat.md`](docs/gat.md) | Exact GAT mathematical formulation |
 | [`docs/gin.md`](docs/gin.md) | Exact GIN mathematical formulation |
 | [`docs/GraphSAGE.md`](docs/GraphSAGE.md) | Exact GraphSAGE mathematical formulation |
-| [`docs/wl.md`](docs/wl.md) | WL test & GIN expressiveness |
+| [`docs/appnp.md`](docs/appnp.md) | APPNP (and the MLP baseline) |
+| [`docs/deep_gnn.md`](docs/deep_gnn.md) | Oversmoothing, DropEdge, PairNorm |
+| [`docs/wl.md`](docs/wl.md) | WL test & GIN expressiveness (+ runnable demo) |
 
 > **The README explains *how everything fits together*; the docs explain *the math in detail*.**
 
@@ -401,7 +435,16 @@ python train.py                                        # 2-layer GCN on Cora
 python train.py --model GraphSAGE --dataset citeseer   # other model / dataset
 python train.py --model GIN --runs 10 --quiet          # mean ± std over 10 seeds
 python train.py --plot results/gcn_cora.png            # save learning curves (headless)
+python train.py --model APPNP --hidden 64 --weight-decay 5e-3
+python train.py --model GAT --heads 8 --hidden 8 --dropout 0.6 --attn-dropout 0.6 --lr 0.005
+python train.py --model GCN --layers 14 --norm pairnorm  # deep GCN + PairNorm (or --drop-edge 0.3)
 python train.py --help                                 # all options
+```
+
+Graph classification (sum vs mean aggregation, and the 1-WL limit — see [`docs/wl.md`](docs/wl.md)):
+
+```sh
+python examples/graph_classification.py
 ```
 
 Datasets are downloaded on first use to `data/<name>/raw/`.
@@ -435,7 +478,10 @@ optimizer.step()                                                           # θ 
 python -m pytest
 ```
 
-The suite checks every analytic gradient (every layer, every model depth) against finite differences.
+The suite checks every analytic gradient (every layer, every model depth, with dropout, DropEdge,
+PairNorm, multi-head attention and graph readouts) against finite differences, and — when PyTorch is
+installed — against an independent PyTorch implementation using autograd (`tests/test_torch_oracle.py`,
+skipped otherwise; the library itself never imports PyTorch).
 
 
 ## Note on Data Loading
@@ -458,6 +504,9 @@ All **GNN models and training logic** are implemented **purely in NumPy**.
 - **Veličković et al. (2018)** — Graph Attention Networks
 - **Xu et al. (2019)** — How Powerful are Graph Neural Networks? (GIN)
 - **Hamilton et al. (2017)** — Inductive Representation Learning on Large Graphs (GraphSAGE)
+- **Klicpera et al. (2019)** — Predict then Propagate: Graph Neural Networks meet Personalized PageRank (APPNP)
+- **Rong et al. (2020)** — DropEdge: Towards Deep Graph Convolutional Networks on Node Classification
+- **Zhao & Akoglu (2020)** — PairNorm: Tackling Oversmoothing in GNNs
 - **Weisfeiler & Lehman (1968)** — The reduction of a graph to canonical form
 - **Veličković, P. (2022)** - Message passing all the way up
 

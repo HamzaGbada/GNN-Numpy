@@ -26,7 +26,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from core.utils import GraphUtils
+from core.utils import GraphUtils, PairNorm
 
 
 class MPNNLayer(ABC):
@@ -158,28 +158,50 @@ class GNNModel(ABC):
         in_feat -> hid_feat -> (hid_feat -> hid_feat) x layers -> out_feat
 
     so ``layers=0`` is the classic 2-layer GNN. Every layer except the last is
-    followed by a ReLU; the last layer returns raw logits (apply softmax in
-    the loss). Dropout, if enabled, is applied to the input of every layer.
+    followed by an optional normalisation and a ReLU; the last layer returns
+    raw logits (apply softmax in the loss). Dropout, if enabled, is applied to
+    the input of every layer.
+
+    Args:
+        in_feat, hid_feat, out_feat: Input, hidden and output (class) sizes.
+        layers: Number of hidden-to-hidden layers (>= 0).
+        dropout: Dropout probability on every layer input (training only).
+        seed: Seed for weight initialisation, dropout and DropEdge.
+        drop_edge: DropEdge probability (Rong et al., 2020): in training mode
+            every undirected edge is removed with this probability, and the
+            operator is rebuilt from the thinned graph at every forward pass.
+        norm: None or "pairnorm" (Zhao & Akoglu, 2020), applied to the output
+            of every hidden layer, before its ReLU.
+        norm_scale: The PairNorm scale s.
 
     Subclasses implement:
         build_layer(in_feat, out_feat) -> MPNNLayer
         preprocess(A) -> graph operator handed to every layer (optional hook)
+    and may override build_layers / uses_dropout / uses_activation for
+    architectures that are not a plain stack (see APPNP, multi-head GAT).
     """
 
-    def __init__(self, in_feat, hid_feat, out_feat, layers=1, dropout=0.0, seed=None):
+    def __init__(self, in_feat, hid_feat, out_feat, layers=1, dropout=0.0, seed=None,
+                 drop_edge=0.0, norm=None, norm_scale=1.0):
         if layers < 0:
             raise ValueError("layers (number of hidden layers) must be >= 0")
         if not 0.0 <= dropout < 1.0:
             raise ValueError("dropout must be in [0, 1)")
+        if not 0.0 <= drop_edge < 1.0:
+            raise ValueError("drop_edge must be in [0, 1)")
+        if norm not in (None, "pairnorm"):
+            raise ValueError("norm must be None or 'pairnorm'")
 
         self.rng = np.random.default_rng(seed)
         self.dropout = dropout
+        self.drop_edge = drop_edge
         self.training = True
 
-        dims = [in_feat] + [hid_feat] * (layers + 1) + [out_feat]
         # One independent layer object per depth: layers never share caches.
-        self.layers = [
-            self.build_layer(d_in, d_out) for d_in, d_out in zip(dims[:-1], dims[1:])
+        self.layers = self.build_layers(in_feat, hid_feat, out_feat, layers)
+        self.norms = [
+            PairNorm(norm_scale) if norm == "pairnorm" and self.uses_activation(i) else None
+            for i in range(len(self.layers))
         ]
 
         self._graph = None      # the adjacency the cached operator was built from
@@ -192,6 +214,19 @@ class GNNModel(ABC):
     @abstractmethod
     def build_layer(self, in_feat, out_feat):
         """Create one layer. Use ``self.rng`` for any random initialisation."""
+
+    def build_layers(self, in_feat, hid_feat, out_feat, layers):
+        """The list of layers; by default a plain stack of ``build_layer``."""
+        dims = [in_feat] + [hid_feat] * (layers + 1) + [out_feat]
+        return [self.build_layer(d_in, d_out) for d_in, d_out in zip(dims[:-1], dims[1:])]
+
+    def uses_dropout(self, i):
+        """Whether dropout is applied to the input of layer i."""
+        return True
+
+    def uses_activation(self, i):
+        """Whether layer i is followed by (normalisation and) ReLU. Default: all but the last."""
+        return i < len(self.layers) - 1
 
     def preprocess(self, A):
         """
@@ -216,28 +251,34 @@ class GNNModel(ABC):
         """
         Args:
             X: Node features (N, F_in)
-            A: Raw adjacency matrix (N, N). It is pre-processed once and
-               cached by identity, so do not modify it in place between calls.
+            A: Raw adjacency matrix (N, N), dense or scipy.sparse. It is
+               pre-processed once and cached by identity, so do not modify it
+               in place between calls.
 
         Returns:
             Logits (N, out_feat).
         """
-        P = self.operator(A)
+        if self.training and self.drop_edge > 0:
+            P = self.preprocess(GraphUtils.drop_edges(A, self.drop_edge, self.rng))
+        else:
+            P = self.operator(A)
+
         self._caches = []
         H = X
-        last = len(self.layers) - 1
+        keep = 1.0 - self.dropout
         for i, layer in enumerate(self.layers):
             drop_mask = None
-            if self.training and self.dropout > 0:
+            if self.training and self.dropout > 0 and self.uses_dropout(i):
                 # inverted dropout: keep each entry with prob. 1 - p, rescale by 1 / (1 - p)
-                keep = 1.0 - self.dropout
                 drop_mask = self.rng.random(H.shape, dtype=np.float32) < keep
                 H = H * drop_mask * (1.0 / keep)
 
             H = layer.forward(H, P)
 
             relu_mask = None
-            if i < last:
+            if self.uses_activation(i):
+                if self.norms[i] is not None:
+                    H = self.norms[i].forward(H)
                 relu_mask = H > 0
                 H = H * relu_mask
             self._caches.append((drop_mask, relu_mask))
@@ -263,6 +304,8 @@ class GNNModel(ABC):
             drop_mask, relu_mask = self._caches[i]
             if relu_mask is not None:
                 grad = grad * relu_mask
+                if self.norms[i] is not None:
+                    grad = self.norms[i].backward(grad)
             need_grad = i > 0 or input_grad
             grad = self.layers[i].backward(grad, input_grad=need_grad)
             if not need_grad:
