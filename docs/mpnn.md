@@ -4,6 +4,31 @@
 
 This is concise implementation of Message Passing Neural Network (MPNN) for educational purpose using **Numpy**.
 
+## The theory behind this repository: message passing all the way up
+
+This repository is an unofficial implementation of the ideas in *Message passing all the way up*
+(Veličković, 2022). The paper's argument, in short:
+
+* Message passing over the **input graph** provably cannot solve some problems (see [`wl.md`](wl.md)), which
+  led to a wave of methods described as going "beyond message passing".
+* But any function of interest over a graph can, in all likelihood, still be computed with **pairwise message
+  passing, just over a modified graph**, and most practical implementations already do this.
+* So the paper proposes the term **augmented message passing** instead of "beyond message passing",
+  especially when teaching the field to newcomers.
+
+This is why every model here is the same `MPNNLayer` template (message → aggregate → update) and the
+models differ in only two places: the three functions, and the graph that `preprocess(A)` builds.
+
+| Model | Graph the messages travel over (`preprocess`) |
+|---|---|
+| MLP | the empty graph (no edges) |
+| GCN, APPNP | $A + I$, weighted $\tilde{D}^{-1/2}(A + I)\tilde{D}^{-1/2}$ |
+| GAT | $A + I$, weighted by learned attention |
+| GraphSAGE | $A$, weighted $D^{-1}A$ (neighbour mean) |
+| GIN | $A$ without self-loops |
+| any model + DropEdge | a random sub-graph of $A$, redrawn every training step |
+| graph classification | readout = messages from every node to one extra "graph" node |
+
 
 ## Required theory
 
@@ -106,6 +131,9 @@ b^{(l)}
 * For graph-level prediction, aggregate node embeddings:
   $$h_G = \text{READOUT}({ h_i^{(L)} })$$
 * Common readout functions: sum, mean, max.
+* A readout is itself message passing on a modified graph: add one node per graph, connected to all of
+  its nodes, and aggregate their messages (sum or mean). `core/graph_classification.py` computes exactly
+  this, with a segment sum instead of an explicit extra node.
 
 
 ### Step 5: Loss Calculation
@@ -138,3 +166,4 @@ b^{(l)}
 ## References
 
 * Gilmer, J., Schoenholz, S. S., Riley, P. F., Vinyals, O., & Dahl, G. E. (2017). Neural message passing for quantum chemistry. arXiv. https://arxiv.org/abs/1704.01212
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097

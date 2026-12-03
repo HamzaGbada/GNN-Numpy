@@ -5,6 +5,16 @@
 This is concise implementation of APPNP ("Predict then Propagate", Klicpera et al., 2019) for educational
 purpose using **Numpy**, together with the MLP baseline it is built from.
 
+### The message-passing view
+
+The theory behind this repository is *Message passing all the way up* (Veličković, 2022): any function of
+interest over a graph can, in all likelihood, be written as pairwise message passing, just over a possibly
+**modified graph**. In the code, that graph is what the model's `preprocess(A)` hook returns.
+Two extreme cases live here. The MLP passes messages over the **empty graph** (`preprocess` returns
+`None`: no edges, only the node's own features). APPNP's propagation passes messages $K$ times over the
+GCN graph $\hat{A}$, and the teleport term $\alpha H$ is a message from each node's own prediction.
+
+
 ## Idea
 
 A GCN layer mixes two things: a learned transformation ($HW$) and one step of propagation ($\hat{A}\,\cdot$).
@@ -88,3 +98,4 @@ python train.py --model MLP        # no graph: the baseline
 ## References
 
 * Klicpera, J., Bojchevski, A., & Günnemann, S. (2019). Predict then Propagate: Graph Neural Networks meet Personalized PageRank. ICLR.
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097

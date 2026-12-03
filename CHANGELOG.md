@@ -6,6 +6,10 @@ Educational Graph Neural Networks in pure NumPy, built on one Message-Passing (M
 every model is a `GNNModel` and every layer an `MPNNLayer` (message → aggregate → update), with
 hand-written backward passes checked against finite differences and PyTorch autograd.
 
+The theory behind the repository is [*Message passing all the way up*](https://arxiv.org/abs/2202.11097)
+(Veličković, 2022), of which this is an unofficial implementation: every model, from the MLP to APPNP, is
+pairwise message passing over a possibly modified graph (`preprocess(A)`).
+
 ### Models
 
 | Model | Paper | Cora (public split, 10 seeds) |
@@ -31,7 +35,8 @@ hand-written backward passes checked against finite differences and PyTorch auto
 * **Graph classification** — block-diagonal `GraphBatch`, sum/mean readout and
   `examples/graph_classification.py`, which reproduces the expressiveness argument of `docs/wl.md`
   (sum aggregation separates regular graphs, mean does not; no model passes the 1-WL limit).
-* **Docs** — one theory + backpropagation page per model in `docs/`.
+* **Docs** — one theory + backpropagation page per model in `docs/`, each tied to the message-passing view
+  of Veličković (2022) (`docs/mpnn.md`).
 * **Packaging and CI** — `pip install .` (Python ≥ 3.10, NumPy ≥ 1.26), tests on Python 3.10–3.13
   in GitHub Actions; torch is no longer a dependency.
 

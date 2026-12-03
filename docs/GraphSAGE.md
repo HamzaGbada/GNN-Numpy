@@ -4,6 +4,15 @@
 
 This is concise implementation of Graph Sample and Aggregation (GraphSAGE) for educational purpose using **Numpy**.
 
+### The message-passing view
+
+The theory behind this repository is *Message passing all the way up* (Veličković, 2022): any function of
+interest over a graph can, in all likelihood, be written as pairwise message passing, just over a possibly
+**modified graph**. In the code, that graph is what the model's `preprocess(A)` hook returns.
+For GraphSAGE it is the input graph with each edge weighted by $1/\deg(v)$ ($D^{-1}A$, a neighbour mean);
+the node's own state is kept separate and enters the update through $W_{self}$.
+
+
 ## Required theory
 
 ### Step 1: Data Representation
@@ -143,3 +152,4 @@ This is concise implementation of Graph Sample and Aggregation (GraphSAGE) for e
 ## References
 
 * Hamilton, W. L., Ying, R., & Leskovec, J. (2018). Inductive representation learning on large graphs. arXiv. https://arxiv.org/abs/1706.02216
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097

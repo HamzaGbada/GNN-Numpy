@@ -540,7 +540,8 @@ This is **not an implementation issue**.
 
 It is a **theoretical impossibility**:
 
-> Any permutation-invariant, local, message-passing architecture cannot break perfect symmetry.
+> Any permutation-invariant, local, message-passing architecture cannot break perfect symmetry
+> **of the input graph**.
 
 ---
 
@@ -561,6 +562,15 @@ Break symmetry probabilistically
 ### Subgraph sampling
 
 Expose global patterns
+
+### Beyond message passing, or augmented message passing?
+
+These methods are often called "beyond message passing". *Message passing all the way up*
+(Veličković, 2022), the theory behind this repository, argues that this term is misleading: in all likelihood they are
+still pairwise message passing, **just over a modified graph** (or modified input features), and the paper
+proposes calling them **augmented message passing**. For example, higher-order GNNs pass messages between
+$k$-tuples of nodes instead of single nodes. The limitation above is a limitation of message passing over
+the **given** graph, not of message passing itself.
 
 
 ## One-sentence intuition
@@ -607,4 +617,9 @@ GCN (sym. norm / mean)                    0.46        0.49
   (the degrees differ). Only **sum** aggregation sees the degree: with mean aggregation (and GCN's
   normalisation, whose rows sum to 1 on a regular graph) every node gets the same vector whatever its degree.
 * **wl-limit** — one cycle $C_{2m}$ vs two disjoint cycles $C_m \cup C_m$. Same size, both 2-regular:
-  1-WL colours them identically, so **no** message-passing GNN — GIN included — can do better than chance.
+  1-WL colours them identically, so **no** GNN passing messages over the input graph — GIN included — can do
+  better than chance.
+
+## References
+
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097

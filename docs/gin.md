@@ -4,6 +4,16 @@
 
 This is concise implementation of Graph Isomorphism Network (GIN) for educational purpose using **Numpy**.
 
+### The message-passing view
+
+The theory behind this repository is *Message passing all the way up* (Veličković, 2022): any function of
+interest over a graph can, in all likelihood, be written as pairwise message passing, just over a possibly
+**modified graph**. In the code, that graph is what the model's `preprocess(A)` hook returns.
+GIN is the exception that keeps the input graph as it is (self-loops are **removed**): the node's own
+state enters through the $(1 + \varepsilon)\,h_v$ term of the update instead of through an edge, which keeps
+the sum injective (see the Annexe).
+
+
 ## Required theory 
 
 ### Step 1: Data Representation
@@ -328,6 +338,7 @@ Everything is **trained jointly**.
 ## References
 
 * Xu, K., Hu, W., Leskovec, J., & Jegelka, S. (2019). How powerful are graph neural networks? arXiv. https://arxiv.org/abs/1810.00826
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097
 
 ## Annexe
 

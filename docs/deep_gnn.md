@@ -27,6 +27,8 @@ In evaluation mode the full graph is used (its operator is computed once and cac
 
 * It slows down the convergence to the smooth subspace (fewer edges = less mixing per layer).
 * It is a data augmentation: each epoch sees a different random sub-graph.
+* In the terms of *Message passing all the way up* (Veličković, 2022), the theory behind this repository,
+  it is message passing over a **modified graph**, one that is redrawn at every training step.
 
 ### Backward
 
@@ -82,3 +84,4 @@ python train.py --model APPNP --hidden 64                     # deep propagation
 
 * Rong, Y., Huang, W., Xu, T., & Huang, J. (2020). DropEdge: Towards Deep Graph Convolutional Networks on Node Classification. ICLR.
 * Zhao, L., & Akoglu, L. (2020). PairNorm: Tackling Oversmoothing in GNNs. ICLR.
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097

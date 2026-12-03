@@ -4,6 +4,10 @@
 
 This project provides **clean, educational, NumPy-only implementations** of major **Graph Neural Network (GNN)** architectures, implemented **from scratch** to expose their mathematical foundations.
 
+> **Unofficial implementation** of the ideas in [*Message passing all the way up*](https://arxiv.org/abs/2202.11097)
+> (Veličković, 2022): every model here, from GCN and GAT to an MLP and APPNP, is written as pairwise message
+> passing on one shared `message → aggregate → update` template.
+
 
 ## Philosophy
 
@@ -38,7 +42,8 @@ them can be turned into a **graph classifier** with a sum/mean readout (see
 
 ## From MPNN Theory to Software Architecture
 
-All modern GNNs can be expressed as instances of the **MPNN framework** (Gilmer et al., 2017). This unifying perspective reveals that different GNN architectures are simply different choices for three core operations.
+All modern GNNs can be expressed as instances of the **MPNN framework** (Gilmer et al., 2017); Veličković (2022) argues
+that even models usually described as going "beyond message passing" are message passing over a modified graph. This unifying perspective reveals that different GNN architectures are simply different choices for three core operations.
 
 ### General MPNN Layer
 
@@ -529,7 +534,7 @@ All **GNN models and training logic** are implemented **purely in NumPy**.
 - **Rong et al. (2020)** — DropEdge: Towards Deep Graph Convolutional Networks on Node Classification
 - **Zhao & Akoglu (2020)** — PairNorm: Tackling Oversmoothing in GNNs
 - **Weisfeiler & Lehman (1968)** — The reduction of a graph to canonical form
-- **Veličković, P. (2022)** - Message passing all the way up
+- **Veličković (2022)** — [Message passing all the way up](https://arxiv.org/abs/2202.11097), arXiv:2202.11097
 
 ## License
 

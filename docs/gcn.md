@@ -4,6 +4,15 @@
 
 This is concise implementation of Graph Convolution Network (GCN) for educational purpose using **Numpy**.
 
+### The message-passing view
+
+The theory behind this repository is *Message passing all the way up* (Veličković, 2022): any function of
+interest over a graph can, in all likelihood, be written as pairwise message passing, just over a possibly
+**modified graph**. In the code, that graph is what the model's `preprocess(A)` hook returns.
+For GCN it is the input graph **plus a self-loop on every node**, with symmetric degree weights,
+$\hat{A} = \tilde{D}^{-1/2}(A + I)\tilde{D}^{-1/2}$: the self-loop is how a node's own features reach its update.
+
+
 ## Required theory
 
 
@@ -65,6 +74,7 @@ This is concise implementation of Graph Convolution Network (GCN) for educationa
 
 ## References
 
-* Kipf, Thomas & Welling, Max. (2016). Semi-Supervised Classification with Graph Convolutional Networks.  
+* Kipf, Thomas & Welling, Max. (2016). Semi-Supervised Classification with Graph Convolutional Networks.
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097  
 
 

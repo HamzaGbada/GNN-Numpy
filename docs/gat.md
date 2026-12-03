@@ -4,6 +4,15 @@
 
 This is concise implementation of Graph Attention Network (GAT) for educational purpose using **Numpy**.
 
+### The message-passing view
+
+The theory behind this repository is *Message passing all the way up* (Veličković, 2022): any function of
+interest over a graph can, in all likelihood, be written as pairwise message passing, just over a possibly
+**modified graph**. In the code, that graph is what the model's `preprocess(A)` hook returns.
+For GAT it is the input graph **plus self-loops**, so every node also attends to itself; the attention
+coefficients are learned weights on the edges of that modified graph.
+
+
 ## Required theory
 
 ### Step 1: Data Representation
@@ -143,7 +152,8 @@ This is concise implementation of Graph Attention Network (GAT) for educational 
 
 ## References
 
-* Veličković, P., Cucurull, G., Casanova, A., Romero, A., Liò, P., & Bengio, Y. (2018). Graph attention networks. arXiv. https://arxiv.org/abs/1710.10903  
+* Veličković, P., Cucurull, G., Casanova, A., Romero, A., Liò, P., & Bengio, Y. (2018). Graph attention networks. arXiv. https://arxiv.org/abs/1710.10903
+* Veličković, P. (2022). Message passing all the way up. arXiv. https://arxiv.org/abs/2202.11097  
 
 
 ## Annexe
